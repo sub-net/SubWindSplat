@@ -2,8 +2,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use sub_windsplat_core::atlas::{
     decode_atlas, decode_atlas_planes, decode_atlas_raw_planes, decode_atlas_raw_planes_ruzstd,
-    encode_atlas, encode_progressive_atlas, generate_synthetic_canopy_asset, quaternion_dot_abs,
-    quaternion_to_rotation_matrix, rotation_matrix_det, AtlasHeader, AtlasOptions, AtlasPredictor,
+    encode_atlas, encode_progressive_atlas, generate_synthetic_canopy_asset,
+    prune_local_competition, quaternion_dot_abs, quaternion_to_rotation_matrix,
+    rotation_matrix_det, spherical_sort_2d_indexed, AtlasHeader, AtlasOptions, AtlasPredictor,
     Gaussian3D, GpuPackedSplat, PlaneCodec, ProgressiveAtlasOptions, ProgressiveStreamDecoder,
 };
 use sub_windsplat_core::ZstdCodec;
@@ -700,6 +701,178 @@ fn gpu_atlas_encoder_preserves_silhouette_and_orientation() {
         .unwrap();
     let planes_rans = decode_atlas_planes(&wsa1_rans).unwrap();
     verify_landmarks_unpacked(&planes_rans.header, &planes_rans.pack_gpu_splats(), &landmarks);
+}
+
+#[test]
+fn gpu_atlas_encoder_matches_cpu_on_pruned_extremum_extreme_logits_and_partial_nan() {
+    let Some((_gpu_guard, device, queue)) = acquire_headless_device() else {
+        eprintln!("No headless GPU adapter available; skipping GPU encoder edge-case parity test.");
+        return;
+    };
+
+    let mut gpu_enc = AtlasGpuEncoder::new(&device);
+    let mut zstd = ZstdCodec::new().unwrap();
+
+    // 1. Extreme negative logits (-21 vs -30) in the same coarse cell: GPU must preserve
+    //    CPU `[-80, 80]` logit ordering and retain the -21 splat over the -30 splat.
+    let mut logit_cloud = vec![
+        Gaussian3D {
+            pos: [0.0, 0.0, 0.0],
+            scale: [-2.0, -2.0, -2.0],
+            rot: [1.0, 0.0, 0.0, 0.0],
+            opacity: -30.0,
+            sh_dc: [0.1, 0.0, 0.0],
+            sh_rest: None,
+        },
+        Gaussian3D {
+            pos: [0.01, 0.0, 0.0],
+            scale: [-2.0, -2.0, -2.0],
+            rot: [1.0, 0.0, 0.0, 0.0],
+            opacity: -21.0,
+            sh_dc: [0.9, 0.0, 0.0],
+            sh_rest: None,
+        },
+        // Anchor opposite corner so both test splats land in cell (0,0,0).
+        Gaussian3D {
+            pos: [4.0, 4.0, 4.0],
+            scale: [-1.0, -1.0, -1.0],
+            rot: [1.0, 0.0, 0.0, 0.0],
+            opacity: 4.0,
+            sh_dc: [0.0, 0.9, 0.0],
+            sh_rest: None,
+        },
+    ];
+    let opts_logit = AtlasOptions {
+        grid_resolution: 8,
+        target_splats: Some(2),
+        min_per_boundary_cell: 1,
+        plane_codec: PlaneCodec::Raw,
+        ..AtlasOptions::default()
+    };
+    let (gpu_logit_bytes, _) = gpu_enc
+        .encode_gaussians_no_zstd(&device, &queue, &logit_cloud, &opts_logit)
+        .unwrap();
+    let gpu_logit_dec = decode_atlas(&gpu_logit_bytes).unwrap();
+    let cpu_logit_dec = decode_atlas(&encode_atlas(&logit_cloud, &opts_logit).unwrap().0).unwrap();
+    assert_eq!(gpu_logit_dec.splat_count(), 2);
+    assert_eq!(cpu_logit_dec.splat_count(), 2);
+    // Both CPU and GPU must keep the -21.0 splat (not -30.0).
+    let min_gpu_op = gpu_logit_dec
+        .splats
+        .iter()
+        .map(|s| s.opacity)
+        .fold(f32::INFINITY, f32::min);
+    assert!(
+        (min_gpu_op - (-21.0)).abs() < 0.25,
+        "GPU encoder failed to prefer logit -21 over -30 (min kept opacity = {min_gpu_op})"
+    );
+    logit_cloud.clear();
+
+    // 2. Pruned outlier extremum: 16 distinct high-opacity boundary cells on a 4x4 YZ grid
+    //    inside [-1, 1]^3 plus 1 far low-opacity outlier at [50.0, 0.0, 0.0] (17 boundary cells
+    //    total). With target_splats = 16, both CPU and GPU must prune the far outlier so the
+    //    post-prune AABB collapses from 50 m to [-1, 1]^3 before spherical key computation.
+    let mut extremum_cloud = Vec::with_capacity(17);
+    for iy in 0..4usize {
+        for iz in 0..4usize {
+            let i = iy * 4 + iz;
+            let x = -1.0 + (i as f32) * (2.0 / 15.0);
+            let y = -1.0 + (iy as f32) * (2.0 / 3.0);
+            let z = -1.0 + (iz as f32) * (2.0 / 3.0);
+            extremum_cloud.push(Gaussian3D {
+                pos: [x, y, z],
+                scale: [-2.0, -2.0, -2.0],
+                rot: [1.0, 0.0, 0.0, 0.0],
+                opacity: 3.0,
+                sh_dc: [(i as f32) / 16.0, 0.2, 0.8],
+                sh_rest: None,
+            });
+        }
+    }
+    extremum_cloud.push(Gaussian3D {
+        pos: [50.0, 0.0, 0.0],
+        scale: [-8.0, -8.0, -8.0],
+        rot: [1.0, 0.0, 0.0, 0.0],
+        opacity: -60.0,
+        sh_dc: [0.0, 0.0, 0.0],
+        sh_rest: None,
+    });
+    let opts_ext = AtlasOptions {
+        grid_resolution: 16,
+        target_splats: Some(16),
+        min_per_boundary_cell: 1,
+        plane_codec: PlaneCodec::Zstd,
+        ..AtlasOptions::default()
+    };
+    let cpu_pruned = prune_local_competition(&extremum_cloud, &opts_ext);
+    assert_eq!(cpu_pruned.kept_indices.len(), 16);
+    assert!(!cpu_pruned.kept_indices.contains(&16));
+    let cpu_layout = spherical_sort_2d_indexed(&extremum_cloud, &cpu_pruned.kept_indices);
+    let (gpu_ext_bytes, _) = gpu_enc
+        .encode_gaussians_with(&device, &queue, &extremum_cloud, &opts_ext, &mut zstd)
+        .unwrap();
+    let gpu_ext_dec = decode_atlas(&gpu_ext_bytes).unwrap();
+    // Post-prune bounds must NOT include x = 50.0, and GPU spherical order must match CPU!
+    assert!(
+        gpu_ext_dec.header.pos_max_m[0] <= 1.05,
+        "post-prune header max_x = {} unexpectedly retained pruned outlier",
+        gpu_ext_dec.header.pos_max_m[0]
+    );
+    assert_eq!(gpu_ext_dec.splat_count(), cpu_layout.order.len());
+    for (slot, &cpu_idx) in cpu_layout.order.iter().enumerate() {
+        let g = gpu_ext_dec.splats[slot];
+        let e = extremum_cloud[cpu_idx];
+        for a in 0..3 {
+            assert!(
+                (g.pos[a] - e.pos[a]).abs() <= 1e-3,
+                "post-prune spherical slot {slot} axis {a} diverged from CPU (gpu={}, cpu={})",
+                g.pos[a],
+                e.pos[a]
+            );
+        }
+    }
+
+    // 3. Partial-NaN axis bounds: a splat with `[NaN, 3.5, -2.5]` must still contribute its
+    //    finite Y and Z coordinates to per-axis bounds (matching CPU `simd.rs`).
+    let nan_cloud = vec![
+        Gaussian3D {
+            pos: [-1.0, -1.0, 0.0],
+            scale: [-2.0; 3],
+            rot: [1.0, 0.0, 0.0, 0.0],
+            opacity: 2.0,
+            sh_dc: [0.5; 3],
+            sh_rest: None,
+        },
+        Gaussian3D {
+            pos: [1.0, 1.0, 1.0],
+            scale: [-2.0; 3],
+            rot: [1.0, 0.0, 0.0, 0.0],
+            opacity: 2.0,
+            sh_dc: [0.5; 3],
+            sh_rest: None,
+        },
+        Gaussian3D {
+            pos: [f32::NAN, 3.5, -2.5],
+            scale: [-2.0; 3],
+            rot: [1.0, 0.0, 0.0, 0.0],
+            opacity: 2.0,
+            sh_dc: [0.5; 3],
+            sh_rest: None,
+        },
+    ];
+    let opts_nan = AtlasOptions {
+        retention_ratio: 1.0,
+        plane_codec: PlaneCodec::Raw,
+        ..AtlasOptions::default()
+    };
+    let (gpu_nan_bytes, _) = gpu_enc
+        .encode_gaussians_no_zstd(&device, &queue, &nan_cloud, &opts_nan)
+        .unwrap();
+    let gpu_nan_dec = decode_atlas(&gpu_nan_bytes).unwrap();
+    assert!((gpu_nan_dec.header.pos_max_m[1] - 3.5).abs() <= 1e-5);
+    assert!((gpu_nan_dec.header.pos_min_m[2] - (-2.5)).abs() <= 1e-5);
+    assert!((gpu_nan_dec.header.pos_min_m[0] - (-1.0)).abs() <= 1e-5);
+    assert!((gpu_nan_dec.header.pos_max_m[0] - 1.0).abs() <= 1e-5);
 }
 
 #[test]

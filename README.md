@@ -2,7 +2,7 @@
 
 **SubWindSplat** is a pure-Rust (`#![no_std]` + `alloc`), MITNC-1.1-licensed, **100% SHA-256 bit-exact** re-implementation of [WindSplat](https://github.com/waltwildwest/wind-splat) (`WSP2`–`WSP6`), a lossless random-seek codec for animated Gaussian splat sequences.
 
-| Metric | Upstream C++17 `v0.6.0` | **SubWindSplat `v0.9.1`** | Speedup |
+| Metric | Upstream C++17 `v0.6.0` | **SubWindSplat `v0.9.2`** | Speedup |
 |---|---:|---:|---:|
 | `koi.wsp` decode (`WSP2`, `zstd`) | `2.20 ms` (`210.8 ms` pass) | **`0.20 ms`** (`20.4 ms` pass, `195.7× RT`) | **`10.31×`** |
 | `showa.wsp` decode (`WSP6`, `zstd`) | `6.30 ms` (`298.2 ms` pass) | **`2.81 ms`** (`132.8 ms` pass, `45.2× RT`) | **`2.25×`** |
@@ -74,6 +74,7 @@ Parallel encode (`parallel::*`, `rayon` feature) streams in bounded GOP windows 
 | **SubWindSplat `v0.8.0`** *(runtime SIMD `AVX2`/`SSE2`/`NEON`/`wasm32+simd128`, `8.91 ms` map prep, `0.73 ms` GPU-feed dec, full WGSL unpredict→dequant)* | **`2.81 ms` / `132.8 ms` (`2.25×`)** | **`0.20 ms` / `20.4 ms` (`10.31×`)** | **`2.23 ms` / `107.0 ms` (`2.07×`)** | **`3.62 s` / `0.58 s` (`8.66×`)** |
 | **SubWindSplat `v0.9.0`** *(progressive `WSAP` `41.18×` / `88 KB` 100%-silhouette Layer 0, `AtlasDepthSorter` WGSL radix sort, `AtlasGpuEncoder`, `ProgressiveAtlasDecoder`)* | **`2.81 ms` / `132.8 ms` (`2.25×`)** | **`0.20 ms` / `20.4 ms` (`10.31×`)** | **`2.23 ms` / `107.0 ms` (`2.07×`)** | **`3.62 s` / `0.58 s` (`8.66×`)** |
 | **SubWindSplat `v0.9.1`** *(audit hardening: full-`usize` sort keys, `64 MiB` `WSAP` DoS cap, WebGPU §14.1 non-aliasing depth sort, channel-major PLY SH1, `1.63 ms` L0 / `6.78 ms` stream dec, `MITNC-1.1` packaging)* | **`2.81 ms` / `132.8 ms` (`2.25×`)** | **`0.20 ms` / `20.4 ms` (`10.31×`)** | **`2.23 ms` / `107.0 ms` (`2.07×`)** | **`3.62 s` / `0.58 s` (`8.66×`)** |
+| **SubWindSplat `v0.9.2`** *(Round 2 closure: GPU post-prune AABB + `±80` logit + per-axis NaN parity, `OsString` non-UTF-8 CLI paths, checked PLY skip/index overflow, `MITNC-1.1` header/packaging + upstream MIT attribution)* | **`2.81 ms` / `132.8 ms` (`2.25×`)** | **`0.20 ms` / `20.4 ms` (`10.31×`)** | **`2.23 ms` / `107.0 ms` (`2.07×`)** | **`3.62 s` / `0.58 s` (`8.66×`)** |
 
 ### Portable WGSL GPU Compute (`sub-windsplat-wgpu`, RTX 4080 SUPER Vulkan)
 
@@ -257,6 +258,6 @@ sha256sum showa.wsp out6.wsp && ./target/release/wsp verify out6.wsp
 
 ## Thanks & License
 
-Huge thanks to [`@afterthewinddev`](https://x.com/afterthewinddev) and the [`waltwildwest/wind-splat`](https://github.com/waltwildwest/wind-splat) contributors for designing and open-sourcing WindSplat (`WSP2`–`WSP6`, reference codec, and sample streams) under MITNC-1.1.
+Huge thanks to [`@afterthewinddev`](https://x.com/afterthewinddev) and the [`waltwildwest/wind-splat`](https://github.com/waltwildwest/wind-splat) contributors for designing and open-sourcing WindSplat (`WSP2`–`WSP6`, reference codec, and sample streams) under MIT.
 
-Licensed under MITNC-1.1 — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+SubWindSplat is licensed under MITNC-1.1 — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

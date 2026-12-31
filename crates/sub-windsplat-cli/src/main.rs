@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use sub_windsplat_core::{
 };
 
 const HELP: &str = "\
-SubWindSplat 0.9.1  |  lossless animated splats (WSP2-WSP6) & AtlasLC 3DGS atlases (WSA1)
+SubWindSplat 0.9.2  |  lossless animated splats (WSP2-WSP6) & AtlasLC 3DGS atlases (WSA1)
 sub-windsplat pack OUT.wsp [options] FRAME...
 sub-windsplat pack OUT.wsp [options] --timeline SHOT.tsv
 sub-windsplat track IN.wsp OUT.wsp [--cut TICK ...] [--level N] [--tight] [--parallel]
@@ -76,6 +77,11 @@ Timeline rows: tick hold cut lens0 lens1 lens2 lens3 path (relative to timeline)
 
 fn err(msg: impl Into<String>) -> Error {
     Error::Message(msg.into())
+}
+
+fn arg_str(arg: &OsStr) -> Result<&str> {
+    arg.to_str()
+        .ok_or_else(|| err("Expected valid UTF-8 option or numeric argument"))
 }
 
 fn parse_u32(s: &str) -> Result<u32> {
@@ -156,7 +162,7 @@ fn duration_seconds<D: FrameDecoder>(d: &Decoder<FileSource, D>) -> f64 {
     (ticks as f64) * f64::from(o.fps_den) / f64::from(o.fps_num)
 }
 
-fn cmd_pack(args: &[String]) -> Result<()> {
+fn cmd_pack(args: &[OsString]) -> Result<()> {
     if args.len() < 4 {
         return Err(err("Use sub-windsplat --help"));
     }
@@ -165,16 +171,17 @@ fn cmd_pack(args: &[String]) -> Result<()> {
     let mut parallel_mode = false;
     let mut files: Vec<Input> = Vec::new();
     let mut i = 3usize;
-    let next_arg = |i: &mut usize| -> Result<&str> {
+    let next_os = |i: &mut usize| -> Result<&OsStr> {
         if *i >= args.len() {
             return Err(err("Missing option argument"));
         }
-        let s = args[*i].as_str();
+        let s = args[*i].as_os_str();
         *i += 1;
         Ok(s)
     };
+    let next_arg = |i: &mut usize| -> Result<&str> { arg_str(next_os(i)?) };
 
-    while i < args.len() && args[i].starts_with("--") {
+    while i < args.len() && args[i].to_str().is_some_and(|s| s.starts_with("--")) {
         let flag = next_arg(&mut i)?;
         if flag == "--" {
             break;
@@ -203,7 +210,7 @@ fn cmd_pack(args: &[String]) -> Result<()> {
             "--motion" => o.motion = true,
             "--parallel" => parallel_mode = true,
             "--timeline" => {
-                let path = PathBuf::from(next_arg(&mut i)?);
+                let path = PathBuf::from(next_os(&mut i)?);
                 if i != args.len() {
                     return Err(err("Timeline must replace frame arguments"));
                 }
@@ -310,7 +317,7 @@ fn cmd_pack(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn cmd_track(args: &[String]) -> Result<()> {
+fn cmd_track(args: &[OsString]) -> Result<()> {
     if args.len() < 4 {
         return Err(err("Expected input and new output path"));
     }
@@ -320,16 +327,16 @@ fn cmd_track(args: &[String]) -> Result<()> {
     let mut parallel_mode = false;
     let mut i = 4usize;
     while i < args.len() {
-        match args[i].as_str() {
+        match arg_str(&args[i])? {
             "--tight" => opt.tight = true,
             "--parallel" => parallel_mode = true,
             "--cut" if i + 1 < args.len() => {
                 i += 1;
-                opt.cuts.push(parse_u32(&args[i])?);
+                opt.cuts.push(parse_u32(arg_str(&args[i])?)?);
             }
             "--level" if i + 1 < args.len() => {
                 i += 1;
-                opt.level = parse_u32(&args[i])? as i32;
+                opt.level = parse_u32(arg_str(&args[i])?)? as i32;
             }
             flag => return Err(err(format!("Bad tracking option {flag}"))),
         }
@@ -362,7 +369,7 @@ fn cmd_track(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn cmd_tree(args: &[String]) -> Result<()> {
+fn cmd_tree(args: &[OsString]) -> Result<()> {
     if args.len() < 4 {
         return Err(err("Expected input and a new output path"));
     }
@@ -372,12 +379,12 @@ fn cmd_tree(args: &[String]) -> Result<()> {
     let mut parallel_mode = false;
     let mut i = 4usize;
     while i < args.len() {
-        match args[i].as_str() {
+        match arg_str(&args[i])? {
             "--tight" => opt.tight = true,
             "--parallel" => parallel_mode = true,
             "--level" if i + 1 < args.len() => {
                 i += 1;
-                opt.level = parse_u32(&args[i])? as i32;
+                opt.level = parse_u32(arg_str(&args[i])?)? as i32;
             }
             flag => return Err(err(format!("Bad tree option {flag}"))),
         }
@@ -414,7 +421,7 @@ fn cmd_tree(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn cmd_accelerate(args: &[String]) -> Result<()> {
+fn cmd_accelerate(args: &[OsString]) -> Result<()> {
     if args.len() < 4 {
         return Err(err("Expected input and a new output path"));
     }
@@ -425,13 +432,13 @@ fn cmd_accelerate(args: &[String]) -> Result<()> {
     let mut parallel_mode = false;
     let mut i = 4usize;
     while i < args.len() {
-        match args[i].as_str() {
+        match arg_str(&args[i])? {
             "--tight" => opt.tight = true,
             "--no-growth" => no_growth = true,
             "--parallel" => parallel_mode = true,
             "--level" if i + 1 < args.len() => {
                 i += 1;
-                opt.level = parse_u32(&args[i])? as i32;
+                opt.level = parse_u32(arg_str(&args[i])?)? as i32;
             }
             flag => return Err(err(format!("Bad accelerate option {flag}"))),
         }
@@ -509,7 +516,7 @@ fn run_bench<D: FrameDecoder>(d: &mut Decoder<FileSource, D>) -> Result<()> {
     Ok(())
 }
 
-fn run_info<D: FrameDecoder>(d: &Decoder<FileSource, D>, path: &str) -> Result<()> {
+fn run_info<D: FrameDecoder>(d: &Decoder<FileSource, D>, path: &Path) -> Result<()> {
     let ix = d.index();
     let o = d.options();
     let mut bytes = 0u64;
@@ -589,12 +596,12 @@ fn run_unpack<D: FrameDecoder>(d: &mut Decoder<FileSource, D>, dir: &Path) -> Re
     Ok(())
 }
 
-fn cmd_compare(args: &[String]) -> Result<()> {
+fn cmd_compare(args: &[OsString]) -> Result<()> {
     if args.len() < 4 || args.len() > 6 {
         return Err(err("Usage: sub-windsplat compare FILE.wsp LEVEL [--whole] [--temporal]"));
     }
     let path = PathBuf::from(&args[2]);
-    let level: i32 = args[3]
+    let level: i32 = arg_str(&args[3])?
         .parse()
         .map_err(|_| err("Supply a supported positive Zstandard level"))?;
     if level < 1 || level > zstd_safe::max_c_level() {
@@ -603,7 +610,7 @@ fn cmd_compare(args: &[String]) -> Result<()> {
     let mut whole = false;
     let mut temporal = false;
     for flag in &args[4..] {
-        match flag.as_str() {
+        match arg_str(flag)? {
             "--whole" if !whole => whole = true,
             "--temporal" if !temporal => temporal = true,
             _ => return Err(err("Usage: sub-windsplat compare FILE.wsp LEVEL [--whole] [--temporal]")),
@@ -798,7 +805,7 @@ fn cmd_compare(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn strip_decoder_flag(args: &[String]) -> Result<(bool, Vec<String>)> {
+fn strip_decoder_flag(args: &[OsString]) -> Result<(bool, Vec<OsString>)> {
     let mut use_ruzstd = false;
     let mut rest = Vec::new();
     let mut i = 0usize;
@@ -807,7 +814,7 @@ fn strip_decoder_flag(args: &[String]) -> Result<(bool, Vec<String>)> {
             if i + 1 >= args.len() {
                 return Err(err("Missing --decoder value (zstd|ruzstd)"));
             }
-            match args[i + 1].as_str() {
+            match arg_str(&args[i + 1])? {
                 "zstd" => use_ruzstd = false,
                 "ruzstd" => use_ruzstd = true,
                 other => return Err(err(format!("Unknown decoder: {other}"))),
@@ -822,13 +829,14 @@ fn strip_decoder_flag(args: &[String]) -> Result<(bool, Vec<String>)> {
 }
 
 fn run() -> Result<()> {
-    let raw_args: Vec<String> = std::env::args().collect();
+    let raw_args: Vec<OsString> = std::env::args_os().collect();
     if raw_args.len() == 1 || raw_args[1] == "--help" || raw_args[1] == "-h" {
         print!("{HELP}");
         return Ok(());
     }
 
-    match raw_args[1].as_str() {
+    let subcmd = arg_str(&raw_args[1])?;
+    match subcmd {
         "atlas-pack" => return atlas_cli::cmd_atlas_pack(&raw_args),
         "atlas-unpack" => return atlas_cli::cmd_atlas_unpack(&raw_args),
         "atlas-info" => return atlas_cli::cmd_atlas_info(&raw_args),
@@ -845,7 +853,7 @@ fn run() -> Result<()> {
         return Err(err("Use sub-windsplat --help"));
     }
 
-    match raw_args[1].as_str() {
+    match subcmd {
         "pack" => return cmd_pack(&raw_args),
         "track" => return cmd_track(&raw_args),
         "tree" => return cmd_tree(&raw_args),
@@ -858,10 +866,10 @@ fn run() -> Result<()> {
     if args.len() < 2 {
         return Err(err("Use sub-windsplat --help"));
     }
-    let cmd = args[1].as_str();
+    let cmd = arg_str(&args[1])?;
 
     if cmd == "extract" && args.len() == 5 {
-        let tick = parse_u32(&args[3])?;
+        let tick = parse_u32(arg_str(&args[3])?)?;
         let out_path = Path::new(&args[4]);
         if use_ruzstd {
             let mut d = Decoder::open_ruzstd(&args[2])?;
@@ -895,10 +903,10 @@ fn run() -> Result<()> {
         "info" => {
             if use_ruzstd {
                 let d = Decoder::open_ruzstd(&args[2])?;
-                run_info(&d, &args[2])
+                run_info(&d, Path::new(&args[2]))
             } else {
                 let d = Decoder::open(&args[2])?;
-                run_info(&d, &args[2])
+                run_info(&d, Path::new(&args[2]))
             }
         }
         "verify" => {
@@ -931,6 +939,7 @@ fn main() {
 }
 
 mod atlas_cli {
+    use std::ffi::OsString;
     use std::fs::{self, File};
     use std::io::{BufWriter, Write};
     use std::path::{Path, PathBuf};
@@ -949,7 +958,7 @@ mod atlas_cli {
     };
     use sub_windsplat_core::{Result, MAX_RECORDS};
 
-    use super::{err, output_file, parse_u32};
+    use super::{arg_str, err, output_file, parse_u32};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum PlyFormat {
@@ -1217,7 +1226,13 @@ mod atlas_cli {
 
         // Standard 3DGS PLY stores `f_rest_*` in channel-major order:
         // R[0..K], G[0..K], B[0..K] where K = n_rest / 3 (e.g. 45 -> 15, 24 -> 8, 9 -> 3).
-        let n_rest = max_f_rest_idx.map_or(0, |m| (m + 1).max(f_rest_count));
+        let n_rest = match max_f_rest_idx {
+            Some(m) => m
+                .checked_add(1)
+                .ok_or_else(|| err("PLY f_rest property index overflow"))?
+                .max(f_rest_count),
+            None => 0,
+        };
         let sh_channel_stride = if n_rest >= 9 && n_rest.is_multiple_of(3) {
             n_rest / 3
         } else {
@@ -1439,7 +1454,10 @@ mod atlas_cli {
             PlyFormat::Ascii => {
                 let body = std::str::from_utf8(&data[pos..])
                     .map_err(|_| err("Invalid UTF-8 in ASCII PLY body"))?;
-                let mut skip_lines: usize = pre_elements.iter().map(|e| e.count).sum();
+                let mut skip_lines: usize = pre_elements
+                    .iter()
+                    .try_fold(0usize, |acc, e| acc.checked_add(e.count))
+                    .ok_or_else(|| err("Pre-vertex PLY element count overflow"))?;
                 for line in body.lines() {
                     let line = line.trim();
                     if line.is_empty() {
@@ -1646,73 +1664,73 @@ mod atlas_cli {
         }
     }
 
-    pub fn cmd_atlas_pack(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_pack(args: &[OsString]) -> Result<()> {
         let mut opts = AtlasOptions::default();
         let mut synthetic_count: Option<usize> = None;
         let mut seed: u64 = 1;
-        let mut positional: Vec<String> = Vec::new();
+        let mut positional: Vec<PathBuf> = Vec::new();
         let mut i = 2usize;
 
         while i < args.len() {
-            match args[i].as_str() {
-                "--synthetic" if i + 1 < args.len() => {
+            match args[i].to_str() {
+                Some("--synthetic") if i + 1 < args.len() => {
                     i += 1;
-                    synthetic_count = Some(parse_u32(&args[i])? as usize);
+                    synthetic_count = Some(parse_u32(arg_str(&args[i])?)? as usize);
                 }
-                "--seed" if i + 1 < args.len() => {
+                Some("--seed") if i + 1 < args.len() => {
                     i += 1;
-                    seed = parse_u64(&args[i], "--seed")?;
+                    seed = parse_u64(arg_str(&args[i])?, "--seed")?;
                 }
-                "--grid" if i + 1 < args.len() => {
+                Some("--grid") if i + 1 < args.len() => {
                     i += 1;
-                    opts.grid_resolution = parse_u32(&args[i])?;
+                    opts.grid_resolution = parse_u32(arg_str(&args[i])?)?;
                 }
-                "--retention" | "--keep-ratio" if i + 1 < args.len() => {
+                Some("--retention" | "--keep-ratio") if i + 1 < args.len() => {
                     i += 1;
-                    opts.retention_ratio = parse_f32(&args[i], "--retention")?;
+                    opts.retention_ratio = parse_f32(arg_str(&args[i])?, "--retention")?;
                 }
-                "--target" if i + 1 < args.len() => {
+                Some("--target") if i + 1 < args.len() => {
                     i += 1;
-                    opts.target_splats = Some(parse_u32(&args[i])?);
+                    opts.target_splats = Some(parse_u32(arg_str(&args[i])?)?);
                 }
-                "--no-prune" => {
+                Some("--no-prune") => {
                     opts.retention_ratio = 1.0;
                     opts.target_splats = None;
                 }
-                "--silhouette-weight" if i + 1 < args.len() => {
+                Some("--silhouette-weight") if i + 1 < args.len() => {
                     i += 1;
-                    opts.silhouette_weight = parse_f32(&args[i], "--silhouette-weight")?;
+                    opts.silhouette_weight = parse_f32(arg_str(&args[i])?, "--silhouette-weight")?;
                 }
-                "--min-boundary" if i + 1 < args.len() => {
+                Some("--min-boundary") if i + 1 < args.len() => {
                     i += 1;
-                    opts.min_per_boundary_cell = parse_u32(&args[i])?;
+                    opts.min_per_boundary_cell = parse_u32(arg_str(&args[i])?)?;
                 }
-                "--pos-bits" if i + 1 < args.len() => {
+                Some("--pos-bits") if i + 1 < args.len() => {
                     i += 1;
-                    let bits = parse_u32(&args[i])?;
+                    let bits = parse_u32(arg_str(&args[i])?)?;
                     if !(12..=16).contains(&bits) {
                         return Err(err("--pos-bits must be in 12..=16"));
                     }
                     opts.pos_bits = bits as u8;
                 }
-                "--compact-rot" => opts.compact_rot = true,
-                "--sh1" => opts.include_sh1 = true,
-                "--predictor" if i + 1 < args.len() => {
+                Some("--compact-rot") => opts.compact_rot = true,
+                Some("--sh1") => opts.include_sh1 = true,
+                Some("--predictor") if i + 1 < args.len() => {
                     i += 1;
-                    opts.predictor = parse_predictor(&args[i])?;
+                    opts.predictor = parse_predictor(arg_str(&args[i])?)?;
                 }
-                "--codec" if i + 1 < args.len() => {
+                Some("--codec") if i + 1 < args.len() => {
                     i += 1;
-                    opts.plane_codec = parse_codec(&args[i])?;
+                    opts.plane_codec = parse_codec(arg_str(&args[i])?)?;
                 }
-                "--level" if i + 1 < args.len() => {
+                Some("--level") if i + 1 < args.len() => {
                     i += 1;
-                    opts.zstd_level = parse_u32(&args[i])? as i32;
+                    opts.zstd_level = parse_u32(arg_str(&args[i])?)? as i32;
                 }
-                flag if flag.starts_with("--") => {
+                Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-pack option: {flag}")));
                 }
-                val => positional.push(val.to_string()),
+                _ => positional.push(PathBuf::from(&args[i])),
             }
             i += 1;
         }
@@ -1727,7 +1745,7 @@ mod atlas_cli {
                     }
                     (
                         generate_synthetic_canopy_asset(n, seed, opts.include_sh1),
-                        PathBuf::from(&positional[0]),
+                        positional[0].clone(),
                         None,
                     )
                 }
@@ -1737,8 +1755,8 @@ mod atlas_cli {
                             "Usage: sub-windsplat atlas-pack IN.ply OUT.wsa [options]",
                         ));
                     }
-                    let (loaded, file_len) = read_ply_gaussians(Path::new(&positional[0]))?;
-                    (loaded, PathBuf::from(&positional[1]), Some(file_len))
+                    let (loaded, file_len) = read_ply_gaussians(&positional[0])?;
+                    (loaded, positional[1].clone(), Some(file_len))
                 }
             };
 
@@ -1792,26 +1810,26 @@ mod atlas_cli {
         Ok(())
     }
 
-    pub fn cmd_atlas_unpack(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_unpack(args: &[OsString]) -> Result<()> {
         let mut use_ruzstd = false;
         let mut ascii = false;
-        let mut positional: Vec<String> = Vec::new();
+        let mut positional: Vec<PathBuf> = Vec::new();
         let mut i = 2usize;
         while i < args.len() {
-            match args[i].as_str() {
-                "--decoder" if i + 1 < args.len() => {
+            match args[i].to_str() {
+                Some("--decoder") if i + 1 < args.len() => {
                     i += 1;
-                    match args[i].as_str() {
+                    match arg_str(&args[i])? {
                         "zstd" => use_ruzstd = false,
                         "ruzstd" => use_ruzstd = true,
                         other => return Err(err(format!("Unknown decoder: {other}"))),
                     }
                 }
-                "--ascii" => ascii = true,
-                flag if flag.starts_with("--") => {
+                Some("--ascii") => ascii = true,
+                Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-unpack option: {flag}")));
                 }
-                val => positional.push(val.to_string()),
+                _ => positional.push(PathBuf::from(&args[i])),
             }
             i += 1;
         }
@@ -1822,14 +1840,14 @@ mod atlas_cli {
         }
 
         let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0])))?;
+            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0].display())))?;
         let decoded = if use_ruzstd {
             decode_atlas_ruzstd(&data)?
         } else {
             decode_atlas(&data)?
         };
         let has_sh1 = decoded.header.has_sh1();
-        output_file(Path::new(&positional[1]), |f| {
+        output_file(&positional[1], |f| {
             write_ply_gaussians(f, &decoded.splats, has_sh1, ascii)
         })?;
         println!(
@@ -1838,28 +1856,28 @@ mod atlas_cli {
             decoded.header.atlas_width,
             decoded.header.atlas_height,
             has_sh1,
-            positional[1]
+            positional[1].display()
         );
         Ok(())
     }
 
-    pub fn cmd_atlas_info(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_info(args: &[OsString]) -> Result<()> {
         let mut show_planes = false;
-        let mut positional: Vec<String> = Vec::new();
+        let mut positional: Vec<PathBuf> = Vec::new();
         for arg in &args[2..] {
-            match arg.as_str() {
-                "--planes" => show_planes = true,
-                flag if flag.starts_with("--") => {
+            match arg.to_str() {
+                Some("--planes") => show_planes = true,
+                Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-info option: {flag}")));
                 }
-                val => positional.push(val.to_string()),
+                _ => positional.push(PathBuf::from(arg)),
             }
         }
         if positional.len() != 1 {
             return Err(err("Usage: sub-windsplat atlas-info [--planes] IN.wsa"));
         }
         let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0])))?;
+            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0].display())))?;
         let info = inspect_atlas(&data)?;
         let h = info.header;
         let extent = h.extent_xyz_m();
@@ -1919,24 +1937,24 @@ mod atlas_cli {
         Ok(())
     }
 
-    pub fn cmd_atlas_verify(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_verify(args: &[OsString]) -> Result<()> {
         let mut decoder_choice: Option<bool> = None;
-        let mut positional: Vec<String> = Vec::new();
+        let mut positional: Vec<PathBuf> = Vec::new();
         let mut i = 2usize;
         while i < args.len() {
-            match args[i].as_str() {
-                "--decoder" if i + 1 < args.len() => {
+            match args[i].to_str() {
+                Some("--decoder") if i + 1 < args.len() => {
                     i += 1;
-                    match args[i].as_str() {
+                    match arg_str(&args[i])? {
                         "zstd" => decoder_choice = Some(false),
                         "ruzstd" => decoder_choice = Some(true),
                         other => return Err(err(format!("Unknown decoder: {other}"))),
                     }
                 }
-                flag if flag.starts_with("--") => {
+                Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-verify option: {flag}")));
                 }
-                val => positional.push(val.to_string()),
+                _ => positional.push(PathBuf::from(&args[i])),
             }
             i += 1;
         }
@@ -1947,7 +1965,7 @@ mod atlas_cli {
         }
 
         let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0])))?;
+            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0].display())))?;
         let info = inspect_atlas(&data)?;
         let decoded = match decoder_choice {
             Some(true) => {
@@ -2133,7 +2151,7 @@ mod atlas_cli {
         Ok((max_pos_err, min_qdot, max_det_err))
     }
 
-    pub fn cmd_atlas_bench(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_bench(args: &[OsString]) -> Result<()> {
         let mut count: usize = 100_000;
         let mut seed: u64 = 1;
         let mut iters: usize = 3;
@@ -2142,30 +2160,30 @@ mod atlas_cli {
 
         let mut i = 2usize;
         while i < args.len() {
-            match args[i].as_str() {
+            match arg_str(&args[i])? {
                 "--count" if i + 1 < args.len() => {
                     i += 1;
-                    count = parse_u32(&args[i])? as usize;
+                    count = parse_u32(arg_str(&args[i])?)? as usize;
                 }
                 "--seed" if i + 1 < args.len() => {
                     i += 1;
-                    seed = parse_u64(&args[i], "--seed")?;
+                    seed = parse_u64(arg_str(&args[i])?, "--seed")?;
                 }
                 "--iters" if i + 1 < args.len() => {
                     i += 1;
-                    iters = (parse_u32(&args[i])? as usize).max(1);
+                    iters = (parse_u32(arg_str(&args[i])?)? as usize).max(1);
                 }
                 "--grid" if i + 1 < args.len() => {
                     i += 1;
-                    opts.grid_resolution = parse_u32(&args[i])?;
+                    opts.grid_resolution = parse_u32(arg_str(&args[i])?)?;
                 }
                 "--retention" | "--keep-ratio" if i + 1 < args.len() => {
                     i += 1;
-                    opts.retention_ratio = parse_f32(&args[i], "--retention")?;
+                    opts.retention_ratio = parse_f32(arg_str(&args[i])?, "--retention")?;
                 }
                 "--target" if i + 1 < args.len() => {
                     i += 1;
-                    opts.target_splats = Some(parse_u32(&args[i])?);
+                    opts.target_splats = Some(parse_u32(arg_str(&args[i])?)?);
                 }
                 "--no-prune" => {
                     opts.retention_ratio = 1.0;
@@ -2173,15 +2191,15 @@ mod atlas_cli {
                 }
                 "--silhouette-weight" if i + 1 < args.len() => {
                     i += 1;
-                    opts.silhouette_weight = parse_f32(&args[i], "--silhouette-weight")?;
+                    opts.silhouette_weight = parse_f32(arg_str(&args[i])?, "--silhouette-weight")?;
                 }
                 "--min-boundary" if i + 1 < args.len() => {
                     i += 1;
-                    opts.min_per_boundary_cell = parse_u32(&args[i])?;
+                    opts.min_per_boundary_cell = parse_u32(arg_str(&args[i])?)?;
                 }
                 "--pos-bits" if i + 1 < args.len() => {
                     i += 1;
-                    let bits = parse_u32(&args[i])?;
+                    let bits = parse_u32(arg_str(&args[i])?)?;
                     if !(12..=16).contains(&bits) {
                         return Err(err("--pos-bits must be in 12..=16"));
                     }
@@ -2191,15 +2209,15 @@ mod atlas_cli {
                 "--sh1" => opts.include_sh1 = true,
                 "--predictor" if i + 1 < args.len() => {
                     i += 1;
-                    opts.predictor = parse_predictor(&args[i])?;
+                    opts.predictor = parse_predictor(arg_str(&args[i])?)?;
                 }
                 "--codec" if i + 1 < args.len() => {
                     i += 1;
-                    opts.plane_codec = parse_codec(&args[i])?;
+                    opts.plane_codec = parse_codec(arg_str(&args[i])?)?;
                 }
                 "--level" if i + 1 < args.len() => {
                     i += 1;
-                    opts.zstd_level = parse_u32(&args[i])? as i32;
+                    opts.zstd_level = parse_u32(arg_str(&args[i])?)? as i32;
                 }
                 "--assert-gates" => assert_gates = true,
                 flag => return Err(err(format!("Unknown atlas-bench option: {flag}"))),
@@ -2666,78 +2684,79 @@ mod atlas_cli {
         Ok(out)
     }
 
-    pub fn cmd_atlas_pack_lod(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_pack_lod(args: &[OsString]) -> Result<()> {
         let mut base_opts = AtlasOptions::default();
         let mut layer_fractions = vec![0.15f32, 0.35, 0.50];
         let mut synthetic_count: Option<usize> = None;
         let mut seed: u64 = 1;
-        let mut positional: Vec<String> = Vec::new();
+        let mut positional: Vec<PathBuf> = Vec::new();
         let mut i = 2usize;
 
         while i < args.len() {
-            match args[i].as_str() {
-                "--layers" if i + 1 < args.len() => {
+            match args[i].to_str() {
+                Some("--layers") if i + 1 < args.len() => {
                     i += 1;
-                    layer_fractions = parse_layer_fractions(&args[i])?;
+                    layer_fractions = parse_layer_fractions(arg_str(&args[i])?)?;
                 }
-                "--synthetic" if i + 1 < args.len() => {
+                Some("--synthetic") if i + 1 < args.len() => {
                     i += 1;
-                    synthetic_count = Some(parse_u32(&args[i])? as usize);
+                    synthetic_count = Some(parse_u32(arg_str(&args[i])?)? as usize);
                 }
-                "--seed" if i + 1 < args.len() => {
+                Some("--seed") if i + 1 < args.len() => {
                     i += 1;
-                    seed = parse_u64(&args[i], "--seed")?;
+                    seed = parse_u64(arg_str(&args[i])?, "--seed")?;
                 }
-                "--grid" if i + 1 < args.len() => {
+                Some("--grid") if i + 1 < args.len() => {
                     i += 1;
-                    base_opts.grid_resolution = parse_u32(&args[i])?;
+                    base_opts.grid_resolution = parse_u32(arg_str(&args[i])?)?;
                 }
-                "--retention" | "--keep-ratio" if i + 1 < args.len() => {
+                Some("--retention" | "--keep-ratio") if i + 1 < args.len() => {
                     i += 1;
-                    base_opts.retention_ratio = parse_f32(&args[i], "--retention")?;
+                    base_opts.retention_ratio = parse_f32(arg_str(&args[i])?, "--retention")?;
                 }
-                "--target" if i + 1 < args.len() => {
+                Some("--target") if i + 1 < args.len() => {
                     i += 1;
-                    base_opts.target_splats = Some(parse_u32(&args[i])?);
+                    base_opts.target_splats = Some(parse_u32(arg_str(&args[i])?)?);
                 }
-                "--no-prune" => {
+                Some("--no-prune") => {
                     base_opts.retention_ratio = 1.0;
                     base_opts.target_splats = None;
                 }
-                "--silhouette-weight" if i + 1 < args.len() => {
+                Some("--silhouette-weight") if i + 1 < args.len() => {
                     i += 1;
-                    base_opts.silhouette_weight = parse_f32(&args[i], "--silhouette-weight")?;
+                    base_opts.silhouette_weight =
+                        parse_f32(arg_str(&args[i])?, "--silhouette-weight")?;
                 }
-                "--min-boundary" if i + 1 < args.len() => {
+                Some("--min-boundary") if i + 1 < args.len() => {
                     i += 1;
-                    base_opts.min_per_boundary_cell = parse_u32(&args[i])?;
+                    base_opts.min_per_boundary_cell = parse_u32(arg_str(&args[i])?)?;
                 }
-                "--pos-bits" if i + 1 < args.len() => {
+                Some("--pos-bits") if i + 1 < args.len() => {
                     i += 1;
-                    let bits = parse_u32(&args[i])?;
+                    let bits = parse_u32(arg_str(&args[i])?)?;
                     if !(12..=16).contains(&bits) {
                         return Err(err("--pos-bits must be in 12..=16"));
                     }
                     base_opts.pos_bits = bits as u8;
                 }
-                "--compact-rot" => base_opts.compact_rot = true,
-                "--sh1" => base_opts.include_sh1 = true,
-                "--predictor" if i + 1 < args.len() => {
+                Some("--compact-rot") => base_opts.compact_rot = true,
+                Some("--sh1") => base_opts.include_sh1 = true,
+                Some("--predictor") if i + 1 < args.len() => {
                     i += 1;
-                    base_opts.predictor = parse_predictor(&args[i])?;
+                    base_opts.predictor = parse_predictor(arg_str(&args[i])?)?;
                 }
-                "--codec" if i + 1 < args.len() => {
+                Some("--codec") if i + 1 < args.len() => {
                     i += 1;
-                    base_opts.plane_codec = parse_codec(&args[i])?;
+                    base_opts.plane_codec = parse_codec(arg_str(&args[i])?)?;
                 }
-                "--level" if i + 1 < args.len() => {
+                Some("--level") if i + 1 < args.len() => {
                     i += 1;
-                    base_opts.zstd_level = parse_u32(&args[i])? as i32;
+                    base_opts.zstd_level = parse_u32(arg_str(&args[i])?)? as i32;
                 }
-                flag if flag.starts_with("--") => {
+                Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-pack-lod option: {flag}")));
                 }
-                val => positional.push(val.to_string()),
+                _ => positional.push(PathBuf::from(&args[i])),
             }
             i += 1;
         }
@@ -2752,7 +2771,7 @@ mod atlas_cli {
                     }
                     (
                         generate_synthetic_canopy_asset(n, seed, base_opts.include_sh1),
-                        PathBuf::from(&positional[0]),
+                        positional[0].clone(),
                         None,
                     )
                 }
@@ -2762,8 +2781,8 @@ mod atlas_cli {
                             "Usage: sub-windsplat atlas-pack-lod IN.ply OUT.wsap [--layers F0,F1,...] [options]",
                         ));
                     }
-                    let (loaded, file_len) = read_ply_gaussians(Path::new(&positional[0]))?;
-                    (loaded, PathBuf::from(&positional[1]), Some(file_len))
+                    let (loaded, file_len) = read_ply_gaussians(&positional[0])?;
+                    (loaded, positional[1].clone(), Some(file_len))
                 }
             };
 
@@ -2823,32 +2842,32 @@ mod atlas_cli {
         Ok(())
     }
 
-    pub fn cmd_atlas_unpack_lod(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_unpack_lod(args: &[OsString]) -> Result<()> {
         let mut use_ruzstd = false;
         let mut ascii = false;
         let mut max_layer: Option<usize> = None;
-        let mut positional: Vec<String> = Vec::new();
+        let mut positional: Vec<PathBuf> = Vec::new();
         let mut i = 2usize;
 
         while i < args.len() {
-            match args[i].as_str() {
-                "--decoder" if i + 1 < args.len() => {
+            match args[i].to_str() {
+                Some("--decoder") if i + 1 < args.len() => {
                     i += 1;
-                    match args[i].as_str() {
+                    match arg_str(&args[i])? {
                         "zstd" => use_ruzstd = false,
                         "ruzstd" => use_ruzstd = true,
                         other => return Err(err(format!("Unknown decoder: {other}"))),
                     }
                 }
-                "--max-layer" if i + 1 < args.len() => {
+                Some("--max-layer") if i + 1 < args.len() => {
                     i += 1;
-                    max_layer = Some(parse_u32(&args[i])? as usize);
+                    max_layer = Some(parse_u32(arg_str(&args[i])?)? as usize);
                 }
-                "--ascii" => ascii = true,
-                flag if flag.starts_with("--") => {
+                Some("--ascii") => ascii = true,
+                Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-unpack-lod option: {flag}")));
                 }
-                val => positional.push(val.to_string()),
+                _ => positional.push(PathBuf::from(&args[i])),
             }
             i += 1;
         }
@@ -2859,7 +2878,7 @@ mod atlas_cli {
         }
 
         let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSAP file: {}", positional[0])))?;
+            .map_err(|_| err(format!("Cannot read WSAP file: {}", positional[0].display())))?;
         let header = read_progressive_header(&data)?;
         let last_layer = match max_layer {
             Some(k) => {
@@ -2889,7 +2908,7 @@ mod atlas_cli {
             splats.extend_from_slice(&dec.splats);
         }
 
-        output_file(Path::new(&positional[1]), |f| {
+        output_file(&positional[1], |f| {
             write_ply_gaussians(f, &splats, has_sh1, ascii)
         })?;
         println!(
@@ -2897,17 +2916,18 @@ mod atlas_cli {
             splats.len(),
             last_layer,
             has_sh1,
-            positional[1]
+            positional[1].display()
         );
         Ok(())
     }
 
-    pub fn cmd_atlas_info_lod(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_info_lod(args: &[OsString]) -> Result<()> {
         if args.len() != 3 {
             return Err(err("Usage: sub-windsplat atlas-info-lod IN.wsap"));
         }
-        let data = fs::read(&args[2])
-            .map_err(|_| err(format!("Cannot read WSAP file: {}", args[2])))?;
+        let path = Path::new(&args[2]);
+        let data = fs::read(path)
+            .map_err(|_| err(format!("Cannot read WSAP file: {}", path.display())))?;
         let h = read_progressive_header(&data)?;
         let raw_ply = (h.total_splat_count as usize) * RAW_3DGS_PLY_BYTES_PER_SPLAT;
         println!(
@@ -2931,25 +2951,25 @@ mod atlas_cli {
         Ok(())
     }
 
-    pub fn cmd_atlas_verify_lod(args: &[String]) -> Result<()> {
+    pub fn cmd_atlas_verify_lod(args: &[OsString]) -> Result<()> {
         let mut decoder_choice: Option<bool> = None;
-        let mut positional: Vec<String> = Vec::new();
+        let mut positional: Vec<PathBuf> = Vec::new();
         let mut i = 2usize;
 
         while i < args.len() {
-            match args[i].as_str() {
-                "--decoder" if i + 1 < args.len() => {
+            match args[i].to_str() {
+                Some("--decoder") if i + 1 < args.len() => {
                     i += 1;
-                    match args[i].as_str() {
+                    match arg_str(&args[i])? {
                         "zstd" => decoder_choice = Some(false),
                         "ruzstd" => decoder_choice = Some(true),
                         other => return Err(err(format!("Unknown decoder: {other}"))),
                     }
                 }
-                flag if flag.starts_with("--") => {
+                Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-verify-lod option: {flag}")));
                 }
-                val => positional.push(val.to_string()),
+                _ => positional.push(PathBuf::from(&args[i])),
             }
             i += 1;
         }
@@ -2960,7 +2980,7 @@ mod atlas_cli {
         }
 
         let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSAP file: {}", positional[0])))?;
+            .map_err(|_| err(format!("Cannot read WSAP file: {}", positional[0].display())))?;
         let header = read_progressive_header(&data)?;
         if data.len() != header.total_bytes as usize {
             return Err(err(format!(
@@ -3183,6 +3203,33 @@ mod atlas_cli {
                              property float x\nproperty float y\nend_header\n1.0 2.0\n";
             let res = parse_ply_gaussians(missing_z.as_bytes());
             assert!(res.is_err(), "PLY missing z property must return Err");
+        }
+
+        #[test]
+        fn ply_rejects_overflowing_pre_element_counts_and_f_rest_index() {
+            let overflow_pre = format!(
+                "ply\nformat ascii 1.0\n\
+                 element a {}\nproperty float v\n\
+                 element b 1\nproperty float v\n\
+                 element vertex 1\nproperty float x\nproperty float y\nproperty float z\n\
+                 end_header\n1.0 2.0 3.0\n",
+                usize::MAX
+            );
+            assert!(
+                parse_ply_gaussians(overflow_pre.as_bytes()).is_err(),
+                "overflowing ASCII pre-element count must return Err"
+            );
+
+            let overflow_frest = format!(
+                "ply\nformat ascii 1.0\nelement vertex 1\n\
+                 property float x\nproperty float y\nproperty float z\n\
+                 property float f_rest_{}\nend_header\n1.0 2.0 3.0 0.0\n",
+                usize::MAX
+            );
+            assert!(
+                parse_ply_gaussians(overflow_frest.as_bytes()).is_err(),
+                "f_rest_<usize::MAX> must return Err instead of overflowing"
+            );
         }
     }
 }

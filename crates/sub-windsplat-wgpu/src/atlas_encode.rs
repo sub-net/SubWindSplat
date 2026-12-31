@@ -47,9 +47,25 @@ pub struct GpuInputGaussian {
 impl From<&Gaussian3D> for GpuInputGaussian {
     #[inline]
     fn from(g: &Gaussian3D) -> Self {
+        let fx = g.pos[0].is_finite();
+        let fy = g.pos[1].is_finite();
+        let fz = g.pos[2].is_finite();
+        // Encode per-axis finiteness in `scale_pad[3]` (1..=7; 8 means all-non-finite so
+        // `decode_fin_mask` never confuses it with legacy 0.0 == all-finite).
+        let mask: u32 = (u32::from(fx)) | (u32::from(fy) << 1) | (u32::from(fz) << 2);
+        let fin_tag = if mask == 0 { 8.0 } else { mask as f32 };
         Self {
-            pos_opacity: [g.pos[0], g.pos[1], g.pos[2], g.opacity],
-            scale_pad: [g.scale[0], g.scale[1], g.scale[2], 0.0],
+            pos_opacity: [
+                if fx { g.pos[0] } else { 0.0 },
+                if fy { g.pos[1] } else { 0.0 },
+                if fz { g.pos[2] } else { 0.0 },
+                if g.opacity.is_finite() {
+                    g.opacity
+                } else {
+                    -100.0
+                },
+            ],
+            scale_pad: [g.scale[0], g.scale[1], g.scale[2], fin_tag],
             rot_quat: g.rot,
             sh_dc_pad: [g.sh_dc[0], g.sh_dc[1], g.sh_dc[2], 0.0],
         }
@@ -106,6 +122,8 @@ pub struct AtlasGpuEncoder {
     voxelize_pipeline: wgpu::ComputePipeline,
     boundary_pipeline: wgpu::ComputePipeline,
     boost_pipeline: wgpu::ComputePipeline,
+    #[cfg(not(target_arch = "wasm32"))]
+    spherical_pipeline: wgpu::ComputePipeline,
 
     params_buf: wgpu::Buffer,
     gaussians_buf: wgpu::Buffer,
@@ -217,6 +235,8 @@ impl AtlasGpuEncoder {
         let voxelize_pipeline = mk("voxelize_and_metrics");
         let boundary_pipeline = mk("classify_boundary_cells");
         let boost_pipeline = mk("apply_boundary_boost");
+        #[cfg(not(target_arch = "wasm32"))]
+        let spherical_pipeline = mk("compute_spherical_keys");
 
         let params_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("subwsp-atlas-gpu-encode-params"),
@@ -281,6 +301,8 @@ impl AtlasGpuEncoder {
             voxelize_pipeline,
             boundary_pipeline,
             boost_pipeline,
+            #[cfg(not(target_arch = "wasm32"))]
+            spherical_pipeline,
             params_buf,
             gaussians_buf,
             cell_counts_buf,
@@ -425,23 +447,8 @@ impl AtlasGpuEncoder {
         let total_cells = grid_res * grid_res * grid_res;
         let count = splats.len() as u32;
 
-        // Compute object AABB + AABB half-diagonal radius (matching CPU `sort.rs`).
-        let mut min_p = [f32::INFINITY; 3];
-        let mut max_p = [f32::NEG_INFINITY; 3];
-        let mut saw_finite = false;
-        for g in splats {
-            if g.pos[0].is_finite() && g.pos[1].is_finite() && g.pos[2].is_finite() {
-                saw_finite = true;
-                for a in 0..3 {
-                    min_p[a] = min_p[a].min(g.pos[a]);
-                    max_p[a] = max_p[a].max(g.pos[a]);
-                }
-            }
-        }
-        if !saw_finite {
-            min_p = [0.0; 3];
-            max_p = [0.0; 3];
-        }
+        // Compute object AABB independently per axis (matching CPU `simd.rs` + `sort.rs`).
+        let (min_p, max_p) = compute_per_axis_bounds(splats, None);
         let center = [
             0.5 * (min_p[0] + max_p[0]),
             0.5 * (min_p[1] + max_p[1]),
@@ -661,7 +668,7 @@ impl AtlasGpuEncoder {
         opts: &AtlasOptions,
         encoder: &mut E,
     ) -> Result<(Vec<u8>, AtlasInfo), WgpuError> {
-        let gpu = self.compute_stage12_metrics(device, queue, splats, opts)?;
+        let mut gpu = self.compute_stage12_metrics(device, queue, splats, opts)?;
         let n = splats.len();
         let target = opts
             .target_splats
@@ -680,6 +687,23 @@ impl AtlasGpuEncoder {
                 opts.silhouette_weight.max(0.0),
             )
         };
+
+        // Recompute GPU spherical rank keys against the post-prune retained AABB whenever
+        // pruning removed an input extremum (matching CPU `mod.rs` / `sort.rs`).
+        if kept_indices.len() < n {
+            let pre_bounds = compute_per_axis_bounds(splats, None);
+            let post_bounds = compute_per_axis_bounds(splats, Some(&kept_indices));
+            if post_bounds != pre_bounds {
+                gpu.metrics = self.recompute_spherical_keys_on_gpu(
+                    device,
+                    queue,
+                    n as u32,
+                    opts,
+                    post_bounds.0,
+                    post_bounds.1,
+                )?;
+            }
+        }
 
         let (width, height) = choose_atlas_dimensions(kept_indices.len());
         let order = spherical_order_from_gpu_metrics(&kept_indices, &gpu.metrics, width, height);
@@ -718,6 +742,75 @@ impl AtlasGpuEncoder {
         self.encode_gaussians_with(device, queue, splats, opts, &mut codec)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn recompute_spherical_keys_on_gpu(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        count: u32,
+        opts: &AtlasOptions,
+        min_p: [f32; 3],
+        max_p: [f32; 3],
+    ) -> Result<Vec<GpuSplatMetrics>, WgpuError> {
+        let grid_res = opts.grid_resolution.clamp(4, MAX_GRID_RES);
+        let total_cells = grid_res * grid_res * grid_res;
+        let center = [
+            0.5 * (min_p[0] + max_p[0]),
+            0.5 * (min_p[1] + max_p[1]),
+            0.5 * (min_p[2] + max_p[2]),
+        ];
+        let ex = max_p[0] - min_p[0];
+        let ey = max_p[1] - min_p[1];
+        let ez = max_p[2] - min_p[2];
+        let max_r = 0.5 * (ex * ex + ey * ey + ez * ez).sqrt();
+        let inv_max_r_q14 = if max_r > 1e-12 { 16383.0 / max_r } else { 0.0 };
+        let inv_ext = [
+            if ex > 0.0 { 1.0 / ex } else { 0.0 },
+            if ey > 0.0 { 1.0 / ey } else { 0.0 },
+            if ez > 0.0 { 1.0 / ez } else { 0.0 },
+        ];
+        let total_wg = count.div_ceil(ENC_WG_SIZE);
+        let wg_x = total_wg.min(MAX_WG_PER_DIM);
+        let wg_y = total_wg.div_ceil(wg_x);
+        let row_stride = wg_x * ENC_WG_SIZE;
+
+        let params = GpuEncodeParams {
+            splat_count: count,
+            grid_res,
+            total_cells,
+            dispatch_row_stride: row_stride,
+            bbox_min: [min_p[0], min_p[1], min_p[2], 0.0],
+            inv_extent: [inv_ext[0], inv_ext[1], inv_ext[2], 0.0],
+            center_inv_radius: [center[0], center[1], center[2], inv_max_r_q14],
+            silhouette_weight: opts.silhouette_weight.max(0.0),
+            _pad0: 0,
+            _pad1: 0,
+            _pad2: 0,
+        };
+        queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&params));
+
+        let metric_bytes = checked_buf_bytes(count as usize, size_of::<GpuSplatMetrics>())?;
+        let rb_m = self.rb_metrics.as_ref().ok_or(WgpuError::ReadbackFailed(
+            "encoder metrics readback buffer missing",
+        ))?;
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("subwsp-atlas-gpu-encode-respherical"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("subwsp-enc-respherical"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.spherical_pipeline);
+            pass.set_bind_group(0, &self.bg, &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        }
+        encoder.copy_buffer_to_buffer(&self.metrics_buf, 0, rb_m, 0, metric_bytes);
+        let sub = queue.submit(std::iter::once(encoder.finish()));
+        Self::map_and_read::<GpuSplatMetrics>(&self.device, rb_m, count as usize, Some(&sub))
+    }
+
     /// GPU-resident metrics buffer written by [`Self::dispatch_stage12_on_gpu`].
     #[inline]
     pub fn metrics_buffer(&self) -> &wgpu::Buffer {
@@ -729,6 +822,42 @@ impl AtlasGpuEncoder {
     pub fn buffer_generation(&self) -> u64 {
         self.buffer_generation
     }
+}
+
+/// Compute finite position AABB independently per axis (matching CPU `simd.rs` + `sort.rs`).
+fn compute_per_axis_bounds(
+    splats: &[Gaussian3D],
+    indices: Option<&[usize]>,
+) -> ([f32; 3], [f32; 3]) {
+    let mut min_p = [f32::INFINITY; 3];
+    let mut max_p = [f32::NEG_INFINITY; 3];
+    let mut acc = |pos: [f32; 3]| {
+        for a in 0..3 {
+            if pos[a].is_finite() {
+                min_p[a] = min_p[a].min(pos[a]);
+                max_p[a] = max_p[a].max(pos[a]);
+            }
+        }
+    };
+    match indices {
+        Some(idxs) => {
+            for &i in idxs {
+                acc(splats[i].pos);
+            }
+        }
+        None => {
+            for g in splats {
+                acc(g.pos);
+            }
+        }
+    }
+    for a in 0..3 {
+        if !min_p[a].is_finite() || !max_p[a].is_finite() {
+            min_p[a] = 0.0;
+            max_p[a] = 0.0;
+        }
+    }
+    (min_p, max_p)
 }
 
 /// Deterministic silhouette-preserving water-filling matching CPU `prune_local_competition`:
