@@ -15,8 +15,8 @@ categories = ["compression", "wasm", "multimedia"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-sub-windsplat-core = { version = "0.9.2", path = "../sub-windsplat-core", default-features = false, features = ["ruzstd"] }
+sub-windsplat-core = { version = "0.9.3", path = "../sub-windsplat-core", default-features = false, features = ["ruzstd"] }
 wasm-bindgen = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-sub-windsplat-core = { version = "0.9.2", path = "../sub-windsplat-core", features = ["std", "zstd", "ruzstd"] }
+sub-windsplat-core = { version = "0.9.3", path = "../sub-windsplat-core", features = ["std", "zstd", "ruzstd"] }

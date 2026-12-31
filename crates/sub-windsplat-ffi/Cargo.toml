@@ -21,4 +21,4 @@ zstd = ["sub-windsplat-core/zstd"]
 ruzstd = ["sub-windsplat-core/ruzstd"]
 
 [dependencies]
-sub-windsplat-core = { version = "0.9.2", path = "../sub-windsplat-core", default-features = false, features = ["std"] }
+sub-windsplat-core = { version = "0.9.3", path = "../sub-windsplat-core", default-features = false, features = ["std"] }

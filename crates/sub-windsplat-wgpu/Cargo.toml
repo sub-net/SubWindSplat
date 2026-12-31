@@ -13,10 +13,10 @@ categories = ["compression", "graphics", "rendering"]
 
 [dependencies]
 bytemuck = { version = "1.24", features = ["derive"] }
-sub-windsplat-core = { version = "0.9.2", path = "../sub-windsplat-core", default-features = false }
+sub-windsplat-core = { version = "0.9.3", path = "../sub-windsplat-core", default-features = false }
 wgpu = "24"
 
 [dev-dependencies]
 naga = { version = "24", features = ["wgsl-in"] }
 pollster = "0.4"
-sub-windsplat-core = { version = "0.9.2", path = "../sub-windsplat-core", features = ["std", "zstd", "ruzstd"] }
+sub-windsplat-core = { version = "0.9.3", path = "../sub-windsplat-core", features = ["std", "zstd", "ruzstd"] }
