@@ -191,6 +191,23 @@ SubWindSplat (`v0.7.0+`, SIMD + GPU decode pipeline in `v0.8.0`, progressive `WS
 2. **Stage 2 — Zero-trig spherical conditional 2D rank ordering:** partitions centered Gaussians across radial shells, polar bands (`-dz / r`), and branchless diamond azimuth via packed `u64` keys, coarse 4-shell `rayon` parallelism, and `O(N)` 2-pass LSD radix sort into a collision-free `W × H` 1-to-1 bijection with zero `atan2`/`acos` calls.
 3. **Stage 3 — Zero-copy 2D attribute atlas packing (`WSA1`):** packs quantized positions (`12..=16` bits, `0.033 mm` max error on a `4–5 m` asset), 8-bit log-scales, smallest-three canonical (`w >= 0`, `det(R) = +1`) quaternions (32-bit or compact 24-bit), 8-bit opacity, SH DC, and optional SH1 planes with isolated runtime-dispatched SIMD 2D prediction (`AVX2`, `SSE2`, `NEON`, `wasm32 +simd128` with safe `#![no_std]` scalar fallback in `atlas/simd.rs`) and Zstd (`zstd`/`ruzstd`) or `#![no_std]` 4-state rANS compression inside a 72-byte little-endian CRC-32C container.
 
+**Experimental WSA1 merger.** Use `atlas-pack IN.ply OUT.wsa --merge-stage2 --retention 0.20`
+to replace local competition with [SPARSE Stage II](https://arxiv.org/abs/2612.45159).
+In Rust, call `atlas::merge_stage2(&cloud, target)` and encode the result with pruning disabled.
+Each pass orders the 16-nearest-centre graph by squared distance and input index, then merges
+disjoint pairs. We match mass-weighted means, covariances and SH coefficients, combine alpha
+by transmittance and recover axes with a 3×3 Jacobi solver. The graph alone can use 256 bytes
+per input splat. The merger takes no cameras, has no silhouette guarantee and is separate from
+the additive WSAP layers. Local competition remains the default.
+
+Run `atlas-merge-bench IN.ply` for matched 10%, 20% and 50% budgets or dispatch CI with
+`merge_bench=true` for two pinned PLY fixtures. Both paths use default SH0 WSA1, Zstd level 6.
+We measure decoded centre coverage of the original 32³ exterior cells, container bytes and
+RGB PSNR against the uncompressed cloud. We pool squared errors over three 256×256 orthographic
+views from +Z, +X and +Y, with the original longest extent spanning 90% of a side, black
+background, 0.3 pixel² filter variance and a 3σ cutoff. This measures source reconstruction
+in fixed views. It does not estimate PSNR against held-out photographs.
+
 Verified `linux-amd64` release benchmark (`sub-windsplat atlas-bench --assert-gates`, 100,000 Gaussians → 50,000 kept, `224 × 224` atlas, `simd_backend=avx2`, median of 3 runs):
 
 | Metric | `v0.7.0` | `v0.7.1` | **`v0.8.0`** | vs `v0.7.0` |

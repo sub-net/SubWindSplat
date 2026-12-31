@@ -5,6 +5,11 @@ on:
     branches: [master, main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      merge_bench:
+        description: Compare WSA1 Stage II and local competition on two public PLY assets
+        type: boolean
+        default: false
 
 concurrency:
   group: subwindsplat-ci-${{ github.ref }}
@@ -142,6 +147,28 @@ jobs:
           target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
           cargo build --locked --release -p sub-windsplat-cli --bin sub-windsplat
           "${target_dir}/release/sub-windsplat" atlas-bench --assert-gates
+      - name: WSA1 Stage II comparison
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.merge_bench == 'true'
+        run: |
+          set -euo pipefail
+          export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+          target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          bin="${target_dir}/release/sub-windsplat"
+          scratch="$(mktemp -d)"
+          cd "$scratch"
+          trap 'rm -f chair2.ply bodyfriend.ply chair.wsa; rmdir "$scratch"' EXIT
+          base=https://huggingface.co/sokobanni/3DGS_viewerTest/resolve/06e96a74045d2d02d4de53bc5ec27f154c695927
+          for file in chair2.ply bodyfriend.ply; do
+            curl --fail --silent --show-error --location --retry 2 --max-time 120 --max-filesize 60000000 "$base/$file" -o "$file"
+          done
+          sha256sum --check <<'HASHES'
+          fe434c0cc727668a5274aabbe0531f343c71ddd2f518aa7d3efcdad0390b51e9  chair2.ply
+          c1c4ca694e1fdb1c55f22fe15ddf77715c45a908c29d8888e36cb072b72324cb  bodyfriend.ply
+          HASHES
+          "$bin" atlas-pack chair2.ply chair.wsa --merge-stage2 --retention 0.20
+          "$bin" atlas-verify chair.wsa
+          "$bin" atlas-merge-bench chair2.ply
+          "$bin" atlas-merge-bench bodyfriend.ply
       - name: Debian packaging & SONAME smoke test
         run: |
           set -euo pipefail

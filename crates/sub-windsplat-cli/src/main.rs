@@ -30,6 +30,7 @@ sub-windsplat atlas-pack --synthetic N OUT.wsa [atlas options]
 sub-windsplat atlas-unpack [--decoder zstd|ruzstd] [--ascii] IN.wsa OUT.ply
 sub-windsplat atlas-info [--planes] IN.wsa
 sub-windsplat atlas-verify [--decoder zstd|ruzstd] IN.wsa
+sub-windsplat atlas-merge-bench IN.ply
 sub-windsplat atlas-bench [--count N] [--seed S] [--retention R] [--codec zstd|rans|raw] [--level N] [--compact-rot] [--sh1] [--assert-gates]
 
 Progressive LOD streaming commands (WSAP, inspired by arxiv:2609.18624):
@@ -71,6 +72,7 @@ Options for atlas-pack / atlas-pack-lod / atlas-bench:
   --predictor P        2D predictor: auto|raw|left|med|paeth, default auto
   --codec C            plane codec: zstd|rans|raw, default zstd
   --level N            Zstd compression level 1..=19, default 6
+  --merge-stage2       experimental camera-free merging instead of pruning (atlas-pack only)
   --assert-gates       fail if any AtlasLC quality/ratio/speed gate misses (atlas-bench)
 Timeline rows: tick hold cut lens0 lens1 lens2 lens3 path (relative to timeline).
 ";
@@ -841,6 +843,7 @@ fn run() -> Result<()> {
         "atlas-unpack" => return atlas_cli::cmd_atlas_unpack(&raw_args),
         "atlas-info" => return atlas_cli::cmd_atlas_info(&raw_args),
         "atlas-verify" => return atlas_cli::cmd_atlas_verify(&raw_args),
+        "atlas-merge-bench" => return atlas_cli::merge_bench::run(&raw_args),
         "atlas-bench" => return atlas_cli::cmd_atlas_bench(&raw_args),
         "atlas-pack-lod" => return atlas_cli::cmd_atlas_pack_lod(&raw_args),
         "atlas-unpack-lod" => return atlas_cli::cmd_atlas_unpack_lod(&raw_args),
@@ -1664,7 +1667,33 @@ mod atlas_cli {
         }
     }
 
+    pub(super) mod merge_bench {
+        include!("merge_bench.rs");
+    }
+
+    fn pack_merged(
+        splats: &[Gaussian3D],
+        opts: &AtlasOptions,
+    ) -> Result<(Vec<u8>, sub_windsplat_core::atlas::AtlasInfo)> {
+        use sub_windsplat_core::atlas::{
+            evaluate_cloud_retention, merge_stage2, prune::target_count, spherical_sort_2d,
+        };
+        if !(opts.retention_ratio > 0.0 && opts.retention_ratio <= 1.0) {
+            return Err(err("Invalid retention ratio"));
+        }
+        let merged = merge_stage2(splats, target_count(splats.len(), opts))?;
+        let layout = spherical_sort_2d(&merged);
+        let (bytes, mut info) = pack_indexed_atlas(
+            &merged, &layout.order, layout.width, layout.height, opts,
+        )?;
+        info.input_splat_count = splats.len() as u32;
+        (info.boundary_cells_retained, info.boundary_cells_total) =
+            evaluate_cloud_retention(splats, &merged, opts.grid_resolution);
+        Ok((bytes, info))
+    }
+
     pub fn cmd_atlas_pack(args: &[OsString]) -> Result<()> {
+        let mut merge = false;
         let mut opts = AtlasOptions::default();
         let mut synthetic_count: Option<usize> = None;
         let mut seed: u64 = 1;
@@ -1673,6 +1702,7 @@ mod atlas_cli {
 
         while i < args.len() {
             match args[i].to_str() {
+                Some("--merge-stage2") => merge = true,
                 Some("--synthetic") if i + 1 < args.len() => {
                     i += 1;
                     synthetic_count = Some(parse_u32(arg_str(&args[i])?)? as usize);
@@ -1761,7 +1791,11 @@ mod atlas_cli {
             };
 
         let t0 = Instant::now();
-        let (encoded, info) = encode_atlas(&splats, &opts)?;
+        let (encoded, info) = if merge {
+            pack_merged(&splats, &opts)?
+        } else {
+            encode_atlas(&splats, &opts)?
+        };
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
         output_file(&out_path, |f| {

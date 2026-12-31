@@ -146,6 +146,24 @@ fn base_importance(s: &Gaussian3D) -> f32 {
     alpha * fast_exp_f32(mean_log_s)
 }
 
+/// Shared WSA1 budget for pruning and merging, clamped to the available cloud.
+pub fn target_count(n: usize, opts: &AtlasOptions) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    match opts.target_splats {
+        Some(t) => (t as usize).clamp(1, n),
+        None => {
+            let ratio = opts.retention_ratio.clamp(0.0, 1.0);
+            if ratio >= 1.0 {
+                n
+            } else {
+                (round_f32((n as f32) * ratio) as usize).clamp(1, n)
+            }
+        }
+    }
+}
+
 /// Stage 1: Coarse-cell local-competition pruning with boundary retention and deterministic
 /// water-filling to `target_count`.
 pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> PruneResult {
@@ -167,17 +185,7 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
     let p2 = p * p;
     let p3 = p2 * p;
 
-    let target = match opts.target_splats {
-        Some(t) => (t as usize).clamp(1, n),
-        None => {
-            let ratio = opts.retention_ratio.clamp(0.0, 1.0);
-            if ratio >= 1.0 {
-                n
-            } else {
-                (round_f32((n as f32) * ratio) as usize).clamp(1, n)
-            }
-        }
-    };
+    let target = target_count(n, opts);
 
     let (lo, hi) = compute_pos_bounds(splats);
     let gf = g as f32;
@@ -647,6 +655,28 @@ pub fn evaluate_boundary_retention(
     kept_indices: &[usize],
     grid_resolution: u32,
 ) -> (u32, u32) {
+    boundary_retention(
+        all_splats,
+        kept_indices.iter().filter_map(|&i| all_splats.get(i)),
+        grid_resolution,
+    )
+}
+
+/// Count original boundary cells occupied by new centres after merging or decoding.
+/// Use the original grid bounds even when the candidate cloud has shrunk.
+pub fn evaluate_cloud_retention(
+    all_splats: &[Gaussian3D],
+    candidates: &[Gaussian3D],
+    grid_resolution: u32,
+) -> (u32, u32) {
+    boundary_retention(all_splats, candidates.iter(), grid_resolution)
+}
+
+fn boundary_retention<'a>(
+    all_splats: &[Gaussian3D],
+    candidates: impl Iterator<Item = &'a Gaussian3D>,
+    grid_resolution: u32,
+) -> (u32, u32) {
     if all_splats.is_empty() {
         return (0, 0);
     }
@@ -674,13 +704,11 @@ pub fn evaluate_boundary_retention(
     }
 
     let mut kept_occ = vec![false; g3];
-    for &idx in kept_indices {
-        if let Some(s) = all_splats.get(idx) {
-            let cx = cell_coord_scaled(s.pos[0], lo[0], scale_g[0], g_max);
-            let cy = cell_coord_scaled(s.pos[1], lo[1], scale_g[1], g_max);
-            let cz = cell_coord_scaled(s.pos[2], lo[2], scale_g[2], g_max);
-            kept_occ[cz * g2 + cy * g + cx] = true;
-        }
+    for s in candidates {
+        let cx = cell_coord_scaled(s.pos[0], lo[0], scale_g[0], g_max);
+        let cy = cell_coord_scaled(s.pos[1], lo[1], scale_g[1], g_max);
+        let cz = cell_coord_scaled(s.pos[2], lo[2], scale_g[2], g_max);
+        kept_occ[cz * g2 + cy * g + cx] = true;
     }
 
     let mut total_b = 0u32;

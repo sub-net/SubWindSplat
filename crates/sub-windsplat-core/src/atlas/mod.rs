@@ -13,6 +13,7 @@
 //! 4. [`wire`] — `WSA1` 72-byte little-endian container framing with CRC32C and strict validation.
 
 mod math;
+mod merge;
 pub mod pack;
 pub mod progressive;
 pub mod prune;
@@ -31,6 +32,7 @@ use crate::codec::{FrameDecoder, FrameEncoder};
 use crate::error::{check, Error, Result};
 use crate::wire::MAX_RECORDS;
 
+pub use merge::merge_stage2;
 pub use pack::{
     decode_atlas_planes_with, decode_atlas_raw_planes_with, decode_atlas_with, DecodedAtlasPlanes,
     DecodedRawAtlasPlanes, GpuPackedSplat, GPU_PLANE_OPACITY, GPU_PLANE_POS_X_HI,
@@ -49,7 +51,8 @@ pub use progressive::{
     PROGRESSIVE_LAYER_ENTRY_SIZE, PROGRESSIVE_MAGIC, PROGRESSIVE_VERSION,
 };
 pub use prune::{
-    evaluate_boundary_retention, prune_global_top_k_opacity, prune_local_competition, PruneResult,
+    evaluate_boundary_retention, evaluate_cloud_retention, prune_global_top_k_opacity,
+    prune_local_competition, PruneResult,
 };
 pub use simd::active_simd_backend;
 pub use sort::{choose_atlas_dimensions, spherical_sort_2d, spherical_sort_2d_indexed, AtlasLayout};

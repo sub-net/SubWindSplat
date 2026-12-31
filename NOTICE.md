@@ -26,6 +26,15 @@ SubWindSplat is a bit-exact Rust re-implementation of the **WindSplat** (`WSP2`โ
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+## SPARSE Stage II
+
+The optional WSA1 merger is an independent Rust implementation of the mathematics in
+Luis Denninger, Dominik Muhle and Daniel Cremers, *SPARSE: Training-Free Splat Pruning
+And Merging with Ray and Spatial Error Bounds*, ยง3.4, [arXiv:2612.45159](https://arxiv.org/abs/2612.45159)
+(2026, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). We use only the
+camera-free merge stage, with deterministic index ties and a cyclic Jacobi solver.
+No reference code or model data is included. The implementation uses this repository's MITNC-1.1 licence.
+
 ## Third-party components
 
 Depending on enabled Cargo features, builds may incorporate:
