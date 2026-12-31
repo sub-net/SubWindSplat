@@ -19,3 +19,11 @@ authors = ["Sub-Net e.U. <info@sub-net.at>", "SubWindSplat contributors"]
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# CLI-only PGO profile: fat LTO + panic=abort. Do not use for `sub-windsplat-ffi`,
+# which relies on `std::panic::catch_unwind` across C99 FFI boundaries.
+[profile.release-pgo]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

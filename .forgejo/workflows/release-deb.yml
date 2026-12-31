@@ -81,16 +81,58 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           echo "Resolved release: tag=${tag} commit=$(git rev-parse HEAD) version=${ver} deb_version=${ver}-1 arch=${arch} multiarch=${multiarch}"
 
-      - name: Build release CLI and C99 FFI libraries
+      - name: Build release CLI (x86-64-v3 + PGO) and C99 FFI libraries
         run: |
           set -euo pipefail
           export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+          host_triple="$(rustc -vV | awk '/^host:/ { print $2 }')"
+          sysroot="$(rustc --print sysroot)"
+          llvm_profdata="${sysroot}/lib/rustlib/${host_triple}/bin/llvm-profdata"
+          if [[ ! -x "${llvm_profdata}" ]]; then
+            flock "${RUSTUP_HOME:-$HOME/.rustup}/.llvm-tools.lock" \
+              bash -c 'test -x "$1" || rustup component add llvm-tools' _ "${llvm_profdata}"
+          fi
+          test -x "${llvm_profdata}"
+
           target_dir="${RUNNER_TEMP}/subwindsplat-release-target"
-          mkdir -p "${target_dir}"
-          CARGO_TARGET_DIR="${target_dir}" cargo build --locked --release \
+          pgo_dir="${RUNNER_TEMP}/subwindsplat-release-pgo"
+          rm -rf "${target_dir}" "${pgo_dir}"
+          mkdir -p "${target_dir}" "${pgo_dir}/corpus"
+
+          python3 - "${pgo_dir}/corpus" <<'PY'
+          import os, sys
+          out = sys.argv[1]
+          for f in range(5):
+              data = bytes(((i * 31 + f * 17) & 0xff) for i in range(32 * 512))
+              with open(os.path.join(out, f"frame{f}.splat"), "wb") as fh:
+                  fh.write(data)
+          PY
+
+          CARGO_TARGET_DIR="${pgo_dir}/gen" \
+            RUSTFLAGS="-C target-cpu=x86-64-v3 -C profile-generate=${pgo_dir}/prof" \
+            cargo build --locked --profile release-pgo \
             -p sub-windsplat-cli --bin sub-windsplat
-          CARGO_TARGET_DIR="${target_dir}" cargo build --locked --release \
+          "${pgo_dir}/gen/release-pgo/sub-windsplat" pack "${pgo_dir}/corpus/train.wsp" \
+            --stride 32 --grid 128 128 --fps 24 --level 3 \
+            "${pgo_dir}/corpus/frame0.splat" "${pgo_dir}/corpus/frame1.splat" \
+            "${pgo_dir}/corpus/frame2.splat" "${pgo_dir}/corpus/frame3.splat" \
+            "${pgo_dir}/corpus/frame4.splat" >/dev/null
+          "${pgo_dir}/gen/release-pgo/sub-windsplat" verify "${pgo_dir}/corpus/train.wsp" >/dev/null
+          "${pgo_dir}/gen/release-pgo/sub-windsplat" bench "${pgo_dir}/corpus/train.wsp" >/dev/null
+          "${llvm_profdata}" merge -o "${pgo_dir}/merged.profdata" "${pgo_dir}/prof"
+
+          CARGO_TARGET_DIR="${pgo_dir}/use" \
+            RUSTFLAGS="-C target-cpu=x86-64-v3 -C profile-use=${pgo_dir}/merged.profdata" \
+            cargo build --locked --profile release-pgo \
+            -p sub-windsplat-cli --bin sub-windsplat
+
+          # FFI libraries keep `--release` (panic=unwind) so `catch_unwind` boundaries work
+          CARGO_TARGET_DIR="${target_dir}" \
+            RUSTFLAGS="-C target-cpu=x86-64-v3" \
+            cargo build --locked --release \
             -p sub-windsplat-ffi
+          cp "${pgo_dir}/use/release-pgo/sub-windsplat" "${target_dir}/release/sub-windsplat"
+          rm -rf "${pgo_dir}"
           echo "RELEASE_BIN_DIR=${target_dir}/release" >> "${GITHUB_ENV}"
 
       - name: Run C99 FFI smoke test against built shared library
