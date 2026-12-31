@@ -37,11 +37,17 @@ impl From<std::io::Error> for Error {
 
 pub type Result<T> = core::result::Result<T, Error>;
 
-#[inline]
+#[cold]
+#[inline(never)]
+fn invalid_err(why: &'static str) -> Error {
+    Error::Invalid(why)
+}
+
+#[inline(always)]
 pub(crate) fn check(ok: bool, why: &'static str) -> Result<()> {
     if ok {
         Ok(())
     } else {
-        Err(Error::Invalid(why))
+        Err(invalid_err(why))
     }
 }

@@ -958,11 +958,11 @@ fn unpredict_plane_u8(res: Vec<u8>, w: usize, h: usize, pred: AtlasPredictor) ->
                 let mut up_left = i32::from(prev[0]);
                 let mut left = cur[0].wrapping_add(prev[0]);
                 cur[0] = left;
-                for c in 1..w {
-                    let up = i32::from(prev[c]);
+                for (dst, &up_b) in cur[1..].iter_mut().zip(&prev[1..]) {
+                    let up = i32::from(up_b);
                     let p = med_pred(i32::from(left), up, up_left) as u8;
-                    left = cur[c].wrapping_add(p);
-                    cur[c] = left;
+                    left = dst.wrapping_add(p);
+                    *dst = left;
                     up_left = up;
                 }
             }
@@ -975,11 +975,11 @@ fn unpredict_plane_u8(res: Vec<u8>, w: usize, h: usize, pred: AtlasPredictor) ->
                 let mut up_left = i32::from(prev[0]);
                 let mut left = cur[0].wrapping_add(prev[0]);
                 cur[0] = left;
-                for c in 1..w {
-                    let up = i32::from(prev[c]);
+                for (dst, &up_b) in cur[1..].iter_mut().zip(&prev[1..]) {
+                    let up = i32::from(up_b);
                     let p = paeth_pred(i32::from(left), up, up_left) as u8;
-                    left = cur[c].wrapping_add(p);
-                    cur[c] = left;
+                    left = dst.wrapping_add(p);
+                    *dst = left;
                     up_left = up;
                 }
             }
@@ -1011,9 +1011,9 @@ fn predict_plane_u16_split(
         return (hi, lo);
     }
     if pred == AtlasPredictor::Raw {
-        for i in 0..n {
-            hi[i] = (vals[i] >> 8) as u8;
-            lo[i] = vals[i] as u8;
+        for ((&v, dhi), dlo) in vals.iter().zip(&mut hi).zip(&mut lo) {
+            *dhi = (v >> 8) as u8;
+            *dlo = v as u8;
         }
         return (hi, lo);
     }
@@ -1021,13 +1021,15 @@ fn predict_plane_u16_split(
     // Row 0
     {
         let cur = &vals[..w];
-        let z0 = zigzag_encode_i16(cur[0] as i16);
+        let mut left = cur[0];
+        let z0 = zigzag_encode_i16(left as i16);
         hi[0] = (z0 >> 8) as u8;
         lo[0] = z0 as u8;
-        for c in 1..w {
-            let z = zigzag_encode_i16(cur[c].wrapping_sub(cur[c - 1]) as i16);
-            hi[c] = (z >> 8) as u8;
-            lo[c] = z as u8;
+        for ((&v, dhi), dlo) in cur[1..].iter().zip(&mut hi[1..w]).zip(&mut lo[1..w]) {
+            let z = zigzag_encode_i16(v.wrapping_sub(left) as i16);
+            *dhi = (z >> 8) as u8;
+            *dlo = z as u8;
+            left = v;
         }
     }
 
@@ -1040,13 +1042,15 @@ fn predict_plane_u16_split(
                 let cur = &vals[row..row + w];
                 let dhi = &mut hi[row..row + w];
                 let dlo = &mut lo[row..row + w];
-                let z0 = zigzag_encode_i16(cur[0].wrapping_sub(prev[0]) as i16);
+                let mut left = cur[0];
+                let z0 = zigzag_encode_i16(left.wrapping_sub(prev[0]) as i16);
                 dhi[0] = (z0 >> 8) as u8;
                 dlo[0] = z0 as u8;
-                for c in 1..w {
-                    let z = zigzag_encode_i16(cur[c].wrapping_sub(cur[c - 1]) as i16);
-                    dhi[c] = (z >> 8) as u8;
-                    dlo[c] = z as u8;
+                for ((&v, ohi), olo) in cur[1..].iter().zip(&mut dhi[1..]).zip(&mut dlo[1..]) {
+                    let z = zigzag_encode_i16(v.wrapping_sub(left) as i16);
+                    *ohi = (z >> 8) as u8;
+                    *olo = z as u8;
+                    left = v;
                 }
             }
         }
@@ -1057,14 +1061,24 @@ fn predict_plane_u16_split(
                 let cur = &vals[row..row + w];
                 let dhi = &mut hi[row..row + w];
                 let dlo = &mut lo[row..row + w];
+                let mut left = i32::from(cur[0]);
+                let mut up_left = i32::from(prev[0]);
                 let z0 = zigzag_encode_i16(cur[0].wrapping_sub(prev[0]) as i16);
                 dhi[0] = (z0 >> 8) as u8;
                 dlo[0] = z0 as u8;
-                for c in 1..w {
-                    let p = med_pred(i32::from(cur[c - 1]), i32::from(prev[c]), i32::from(prev[c - 1])) as u16;
-                    let z = zigzag_encode_i16(cur[c].wrapping_sub(p) as i16);
-                    dhi[c] = (z >> 8) as u8;
-                    dlo[c] = z as u8;
+                for (((&v, &up_u), ohi), olo) in cur[1..]
+                    .iter()
+                    .zip(&prev[1..])
+                    .zip(&mut dhi[1..])
+                    .zip(&mut dlo[1..])
+                {
+                    let up = i32::from(up_u);
+                    let p = med_pred(left, up, up_left) as u16;
+                    let z = zigzag_encode_i16(v.wrapping_sub(p) as i16);
+                    *ohi = (z >> 8) as u8;
+                    *olo = z as u8;
+                    left = i32::from(v);
+                    up_left = up;
                 }
             }
         }
@@ -1075,15 +1089,24 @@ fn predict_plane_u16_split(
                 let cur = &vals[row..row + w];
                 let dhi = &mut hi[row..row + w];
                 let dlo = &mut lo[row..row + w];
+                let mut left = i32::from(cur[0]);
+                let mut up_left = i32::from(prev[0]);
                 let z0 = zigzag_encode_i16(cur[0].wrapping_sub(prev[0]) as i16);
                 dhi[0] = (z0 >> 8) as u8;
                 dlo[0] = z0 as u8;
-                for c in 1..w {
-                    let p = paeth_pred(i32::from(cur[c - 1]), i32::from(prev[c]), i32::from(prev[c - 1]))
-                        .clamp(0, 65535) as u16;
-                    let z = zigzag_encode_i16(cur[c].wrapping_sub(p) as i16);
-                    dhi[c] = (z >> 8) as u8;
-                    dlo[c] = z as u8;
+                for (((&v, &up_u), ohi), olo) in cur[1..]
+                    .iter()
+                    .zip(&prev[1..])
+                    .zip(&mut dhi[1..])
+                    .zip(&mut dlo[1..])
+                {
+                    let up = i32::from(up_u);
+                    let p = paeth_pred(left, up, up_left).clamp(0, 65535) as u16;
+                    let z = zigzag_encode_i16(v.wrapping_sub(p) as i16);
+                    *ohi = (z >> 8) as u8;
+                    *olo = z as u8;
+                    left = i32::from(v);
+                    up_left = up;
                 }
             }
         }
@@ -1105,83 +1128,108 @@ fn unpredict_plane_u16_split(
     }
     if pred == AtlasPredictor::Raw {
         if qmax < 65535 {
-            for i in 0..n {
-                let v = (u16::from(hi[i]) << 8) | u16::from(lo[i]);
-                check(v <= qmax, "WSA1 quantized position exceeds pos_bits")?;
+            let mut max_v = 0u16;
+            for (&hb, &lb) in hi.iter().zip(&lo) {
+                let v = (u16::from(hb) << 8) | u16::from(lb);
+                max_v = max_v.max(v);
             }
+            check(max_v <= qmax, "WSA1 quantized position exceeds pos_bits")?;
         }
         return Ok((hi, lo));
     }
 
-    let mut prev_row = vec![0u16; w];
-    let mut cur_row = vec![0u16; w];
     let mut max_v = 0u16;
+
+    if pred == AtlasPredictor::LeftDelta {
+        // LeftDelta only depends on `col 0` of the previous row — zero row-buffer allocations.
+        let mut prev_col0 = zigzag_decode_u16((u16::from(hi[0]) << 8) | u16::from(lo[0]));
+        let mut left = prev_col0;
+        hi[0] = (left >> 8) as u8;
+        lo[0] = left as u8;
+        max_v = max_v.max(left);
+        for (hb, lb) in hi[1..w].iter_mut().zip(&mut lo[1..w]) {
+            let z = (u16::from(*hb) << 8) | u16::from(*lb);
+            left = left.wrapping_add(zigzag_decode_u16(z));
+            *hb = (left >> 8) as u8;
+            *lb = left as u8;
+            max_v = max_v.max(left);
+        }
+
+        for r in 1..h {
+            let row = r * w;
+            let rhi = &mut hi[row..row + w];
+            let rlo = &mut lo[row..row + w];
+            let z0 = (u16::from(rhi[0]) << 8) | u16::from(rlo[0]);
+            let mut left = prev_col0.wrapping_add(zigzag_decode_u16(z0));
+            prev_col0 = left;
+            rhi[0] = (left >> 8) as u8;
+            rlo[0] = left as u8;
+            max_v = max_v.max(left);
+            for (hb, lb) in rhi[1..].iter_mut().zip(&mut rlo[1..]) {
+                let z = (u16::from(*hb) << 8) | u16::from(*lb);
+                left = left.wrapping_add(zigzag_decode_u16(z));
+                *hb = (left >> 8) as u8;
+                *lb = left as u8;
+                max_v = max_v.max(left);
+            }
+        }
+        check(max_v <= qmax, "WSA1 quantized position exceeds pos_bits")?;
+        return Ok((hi, lo));
+    }
+
+    // Med2d / Paeth2d update a single `row_buf` in-place (read `up = *slot`, write `*slot = left`).
+    let mut row_buf = vec![0u16; w];
 
     // Row 0
     {
         let mut left = zigzag_decode_u16((u16::from(hi[0]) << 8) | u16::from(lo[0]));
-        prev_row[0] = left;
+        row_buf[0] = left;
         hi[0] = (left >> 8) as u8;
         lo[0] = left as u8;
         max_v = max_v.max(left);
-        for c in 1..w {
-            let z = (u16::from(hi[c]) << 8) | u16::from(lo[c]);
+        for ((slot, hb), lb) in row_buf[1..]
+            .iter_mut()
+            .zip(&mut hi[1..w])
+            .zip(&mut lo[1..w])
+        {
+            let z = (u16::from(*hb) << 8) | u16::from(*lb);
             left = left.wrapping_add(zigzag_decode_u16(z));
-            prev_row[c] = left;
-            hi[c] = (left >> 8) as u8;
-            lo[c] = left as u8;
+            *slot = left;
+            *hb = (left >> 8) as u8;
+            *lb = left as u8;
             max_v = max_v.max(left);
         }
     }
 
     match pred {
-        AtlasPredictor::Raw => unreachable!(),
-        AtlasPredictor::LeftDelta => {
-            for r in 1..h {
-                let row = r * w;
-                let rhi = &mut hi[row..row + w];
-                let rlo = &mut lo[row..row + w];
-                let z0 = (u16::from(rhi[0]) << 8) | u16::from(rlo[0]);
-                let mut left = prev_row[0].wrapping_add(zigzag_decode_u16(z0));
-                cur_row[0] = left;
-                rhi[0] = (left >> 8) as u8;
-                rlo[0] = left as u8;
-                max_v = max_v.max(left);
-                for c in 1..w {
-                    let z = (u16::from(rhi[c]) << 8) | u16::from(rlo[c]);
-                    left = left.wrapping_add(zigzag_decode_u16(z));
-                    cur_row[c] = left;
-                    rhi[c] = (left >> 8) as u8;
-                    rlo[c] = left as u8;
-                    max_v = max_v.max(left);
-                }
-                core::mem::swap(&mut prev_row, &mut cur_row);
-            }
-        }
+        AtlasPredictor::Raw | AtlasPredictor::LeftDelta => unreachable!(),
         AtlasPredictor::Med2d => {
             for r in 1..h {
                 let row = r * w;
                 let rhi = &mut hi[row..row + w];
                 let rlo = &mut lo[row..row + w];
-                let mut up_left = i32::from(prev_row[0]);
+                let mut up_left = i32::from(row_buf[0]);
                 let z0 = (u16::from(rhi[0]) << 8) | u16::from(rlo[0]);
-                let mut left = prev_row[0].wrapping_add(zigzag_decode_u16(z0));
-                cur_row[0] = left;
+                let mut left = row_buf[0].wrapping_add(zigzag_decode_u16(z0));
+                row_buf[0] = left;
                 rhi[0] = (left >> 8) as u8;
                 rlo[0] = left as u8;
                 max_v = max_v.max(left);
-                for c in 1..w {
-                    let up = i32::from(prev_row[c]);
+                for ((slot, hb), lb) in row_buf[1..]
+                    .iter_mut()
+                    .zip(&mut rhi[1..])
+                    .zip(&mut rlo[1..])
+                {
+                    let up = i32::from(*slot);
                     let p = med_pred(i32::from(left), up, up_left) as u16;
-                    let z = (u16::from(rhi[c]) << 8) | u16::from(rlo[c]);
+                    let z = (u16::from(*hb) << 8) | u16::from(*lb);
                     left = p.wrapping_add(zigzag_decode_u16(z));
-                    cur_row[c] = left;
-                    rhi[c] = (left >> 8) as u8;
-                    rlo[c] = left as u8;
+                    *slot = left;
+                    *hb = (left >> 8) as u8;
+                    *lb = left as u8;
                     max_v = max_v.max(left);
                     up_left = up;
                 }
-                core::mem::swap(&mut prev_row, &mut cur_row);
             }
         }
         AtlasPredictor::Paeth2d => {
@@ -1189,25 +1237,28 @@ fn unpredict_plane_u16_split(
                 let row = r * w;
                 let rhi = &mut hi[row..row + w];
                 let rlo = &mut lo[row..row + w];
-                let mut up_left = i32::from(prev_row[0]);
+                let mut up_left = i32::from(row_buf[0]);
                 let z0 = (u16::from(rhi[0]) << 8) | u16::from(rlo[0]);
-                let mut left = prev_row[0].wrapping_add(zigzag_decode_u16(z0));
-                cur_row[0] = left;
+                let mut left = row_buf[0].wrapping_add(zigzag_decode_u16(z0));
+                row_buf[0] = left;
                 rhi[0] = (left >> 8) as u8;
                 rlo[0] = left as u8;
                 max_v = max_v.max(left);
-                for c in 1..w {
-                    let up = i32::from(prev_row[c]);
+                for ((slot, hb), lb) in row_buf[1..]
+                    .iter_mut()
+                    .zip(&mut rhi[1..])
+                    .zip(&mut rlo[1..])
+                {
+                    let up = i32::from(*slot);
                     let p = paeth_pred(i32::from(left), up, up_left).clamp(0, 65535) as u16;
-                    let z = (u16::from(rhi[c]) << 8) | u16::from(rlo[c]);
+                    let z = (u16::from(*hb) << 8) | u16::from(*lb);
                     left = p.wrapping_add(zigzag_decode_u16(z));
-                    cur_row[c] = left;
-                    rhi[c] = (left >> 8) as u8;
-                    rlo[c] = left as u8;
+                    *slot = left;
+                    *hb = (left >> 8) as u8;
+                    *lb = left as u8;
                     max_v = max_v.max(left);
                     up_left = up;
                 }
-                core::mem::swap(&mut prev_row, &mut cur_row);
             }
         }
     }
@@ -1231,9 +1282,21 @@ static RANS_RECIP_U64: [u64; 4097] = {
     lut
 };
 
+#[derive(Clone, Copy)]
+struct RansEncSym {
+    width: u32,
+    base: u32,
+    recip: u64,
+}
+
 #[inline(always)]
-fn rans_div_safe(x: u32, width: u32) -> u32 {
-    ((u64::from(x) * RANS_RECIP_U64[width as usize]) >> 44) as u32
+fn rans_enc_step(x: &mut u32, sym: RansEncSym, out: &mut Vec<u8>) {
+    if (*x >> (32 - RANS_BITS)) >= sym.width {
+        out.extend_from_slice(&(*x as u16).to_le_bytes());
+        *x >>= 16;
+    }
+    let q = ((u64::from(*x) * sym.recip) >> 44) as u32;
+    *x = *x + q * (RANS_TOTAL - sym.width) + sym.base;
 }
 
 /// Encode a single byte plane using zero-`unsafe` 4-state 12-bit rANS with sparse table header.
@@ -1243,9 +1306,23 @@ pub(crate) fn rans_encode_plane(src: &[u8]) -> Vec<u8> {
         return vec![0, 0];
     }
 
+    // 4-way unrolled histogram breaks store-to-load forwarding stalls on repeated residuals.
     let mut freq = [0u32; 256];
-    for &b in src {
-        freq[b as usize] += 1;
+    let mut f1 = [0u32; 256];
+    let mut f2 = [0u32; 256];
+    let mut f3 = [0u32; 256];
+    let mut chunks = src.chunks_exact(4);
+    for c in chunks.by_ref() {
+        freq[usize::from(c[0])] += 1;
+        f1[usize::from(c[1])] += 1;
+        f2[usize::from(c[2])] += 1;
+        f3[usize::from(c[3])] += 1;
+    }
+    for &b in chunks.remainder() {
+        freq[usize::from(b)] += 1;
+    }
+    for i in 0..256 {
+        freq[i] += f1[i] + f2[i] + f3[i];
     }
 
     let mut active_count = 0usize;
@@ -1264,12 +1341,22 @@ pub(crate) fn rans_encode_plane(src: &[u8]) -> Vec<u8> {
 
     rans::context::refine(&mut freq);
 
-    let mut base = [0u32; 256];
+    // Pre-fetch compact 4 KiB L1-resident `(width, base, recip)` table once per plane so the
+    // hot encode loop never touches the 32 KiB `RANS_RECIP_U64` table or bounds-checks `width`.
+    let mut enc_tab = [RansEncSym {
+        width: 0,
+        base: 0,
+        recip: 0,
+    }; 256];
     let mut sum = 0u32;
     let mut active_syms = Vec::with_capacity(active_count);
     for (sym, &w) in freq.iter().enumerate() {
         if w != 0 {
-            base[sym] = sum;
+            enc_tab[sym] = RansEncSym {
+                width: w,
+                base: sum,
+                recip: RANS_RECIP_U64[w as usize],
+            };
             sum += w;
             active_syms.push((sym as u8, w as u16));
         }
@@ -1284,22 +1371,40 @@ pub(crate) fn rans_encode_plane(src: &[u8]) -> Vec<u8> {
     }
 
     let mut state = [RANS_LOWER; 4];
-    for i in (0..n).rev() {
-        let sym = src[i] as usize;
-        let width = freq[sym];
-        let x = &mut state[i & 3];
-        if (*x >> (32 - RANS_BITS)) >= width {
-            out.push(*x as u8);
-            out.push((*x >> 8) as u8);
-            *x >>= 16;
-        }
-        let q = rans_div_safe(*x, width);
-        *x = *x + q * (RANS_TOTAL - width) + base[sym];
+    let full = n & !3;
+    for i in (full..n).rev() {
+        let sym = enc_tab[usize::from(src[i])];
+        rans_enc_step(&mut state[i & 3], sym, &mut out);
     }
-    for s in state {
+    let [mut s0, mut s1, mut s2, mut s3] = state;
+    for c in src[..full].chunks_exact(4).rev() {
+        rans_enc_step(&mut s3, enc_tab[usize::from(c[3])], &mut out);
+        rans_enc_step(&mut s2, enc_tab[usize::from(c[2])], &mut out);
+        rans_enc_step(&mut s1, enc_tab[usize::from(c[1])], &mut out);
+        rans_enc_step(&mut s0, enc_tab[usize::from(c[0])], &mut out);
+    }
+    for s in [s0, s1, s2, s3] {
         out.extend_from_slice(&s.to_le_bytes());
     }
     out
+}
+
+#[cold]
+#[inline(never)]
+fn rans_step_and_refill_tail(s: &mut u32, lut: &[u32; 4096], rem: &mut &[u8]) -> Result<u8> {
+    let r = *s & (RANS_TOTAL - 1);
+    let e = lut[r as usize];
+    let sym = e as u8;
+    *s = ((e >> 20) + 1) * (*s >> RANS_BITS) + r - ((e >> 8) & (RANS_TOTAL - 1));
+    if *s < RANS_LOWER {
+        let Some(pair) = rem.last_chunk::<2>() else {
+            return Err(Error::Invalid("Truncated rANS bitstream"));
+        };
+        let w = u32::from(u16::from_le_bytes(*pair));
+        *rem = &rem[..rem.len() - 2];
+        *s = (*s << 16) | w;
+    }
+    Ok(sym)
 }
 
 /// Decode a single byte plane encoded by [`rans_encode_plane`], strictly rejecting corrupt streams.
@@ -1320,7 +1425,8 @@ pub(crate) fn rans_decode_plane(data: &[u8], dst: &mut [u8]) -> Result<()> {
         data.len() >= header_end + 16,
         "Truncated rANS frequency table",
     )?;
-    let stream_bytes = data.len() - header_end - 16;
+    let stream_end = data.len() - 16;
+    let stream_bytes = stream_end - header_end;
     check(stream_bytes.is_multiple_of(2), "Odd rANS renorm byte count")?;
 
     let mut lut = [0u32; RANS_TOTAL as usize];
@@ -1341,57 +1447,76 @@ pub(crate) fn rans_decode_plane(data: &[u8], dst: &mut [u8]) -> Result<()> {
     }
     check(sum == RANS_TOTAL, "Incomplete rANS frequency table")?;
 
-    let mut pos = data.len() - 16;
     let mut state = [0u32; 4];
     for (j, s) in state.iter_mut().enumerate() {
-        let o = pos + j * 4;
+        let o = stream_end + j * 4;
         *s = u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
         check(*s >= RANS_LOWER, "Invalid initial rANS state")?;
     }
 
-    let n = dst.len();
     let [mut s0, mut s1, mut s2, mut s3] = state;
-    let mut i = 0usize;
+    let mut rem = &data[header_end..stream_end];
+    let mut chunks = dst.chunks_exact_mut(4);
 
-    #[inline(always)]
-    fn step_and_refill(
-        s: &mut u32,
-        lut: &[u32; 4096],
-        data: &[u8],
-        pos: &mut usize,
-        header_end: usize,
-    ) -> Result<u8> {
-        let r = *s & (RANS_TOTAL - 1);
-        let e = lut[r as usize];
-        let sym = e as u8;
-        *s = ((e >> 20) + 1) * (*s >> RANS_BITS) + r - ((e >> 8) & (RANS_TOTAL - 1));
-        if *s < RANS_LOWER {
-            check(*pos >= header_end + 2, "Truncated rANS bitstream")?;
-            *pos -= 2;
-            let w = u32::from(u16::from_le_bytes([data[*pos], data[*pos + 1]]));
-            *s = (*s << 16) | w;
-        }
-        Ok(sym)
-    }
+    // Pure-safe decoupled 4-lane loop with single `u64` branchless backward refill:
+    // eliminates 4 serializing refill branches, 4 inner error checks, and 12 slice bounds checks
+    // per 4 decoded bytes while preserving `#[deny(unsafe_code)]` and exact bit-for-bit parity.
+    while let Some(tail8) = rem.last_chunk::<8>() {
+        let Some(out4) = chunks.next() else {
+            break;
+        };
+        let r0 = s0 & (RANS_TOTAL - 1);
+        let r1 = s1 & (RANS_TOTAL - 1);
+        let r2 = s2 & (RANS_TOTAL - 1);
+        let r3 = s3 & (RANS_TOTAL - 1);
+        let e0 = lut[r0 as usize];
+        let e1 = lut[r1 as usize];
+        let e2 = lut[r2 as usize];
+        let e3 = lut[r3 as usize];
+        out4[0] = e0 as u8;
+        out4[1] = e1 as u8;
+        out4[2] = e2 as u8;
+        out4[3] = e3 as u8;
+        s0 = ((e0 >> 20) + 1) * (s0 >> RANS_BITS) + r0 - ((e0 >> 8) & (RANS_TOTAL - 1));
+        s1 = ((e1 >> 20) + 1) * (s1 >> RANS_BITS) + r1 - ((e1 >> 8) & (RANS_TOTAL - 1));
+        s2 = ((e2 >> 20) + 1) * (s2 >> RANS_BITS) + r2 - ((e2 >> 8) & (RANS_TOTAL - 1));
+        s3 = ((e3 >> 20) + 1) * (s3 >> RANS_BITS) + r3 - ((e3 >> 8) & (RANS_TOTAL - 1));
 
-    while i + 4 <= n {
-        dst[i] = step_and_refill(&mut s0, &lut, data, &mut pos, header_end)?;
-        dst[i + 1] = step_and_refill(&mut s1, &lut, data, &mut pos, header_end)?;
-        dst[i + 2] = step_and_refill(&mut s2, &lut, data, &mut pos, header_end)?;
-        dst[i + 3] = step_and_refill(&mut s3, &lut, data, &mut pos, header_end)?;
-        i += 4;
+        let word = u64::from_le_bytes(*tail8);
+        let f0 = s0 < RANS_LOWER;
+        let f1 = s1 < RANS_LOWER;
+        let f2 = s2 < RANS_LOWER;
+        let f3 = s3 < RANS_LOWER;
+        let c1 = u32::from(f0);
+        let c2 = c1 + u32::from(f1);
+        let c3 = c2 + u32::from(f2);
+        let w0 = (word >> 48) as u32;
+        let w1 = ((word >> (48 - 16 * c1)) as u32) & 0xFFFF;
+        let w2 = ((word >> (48 - 16 * c2)) as u32) & 0xFFFF;
+        let w3 = ((word >> (48 - 16 * c3)) as u32) & 0xFFFF;
+        s0 = if f0 { (s0 << 16) | w0 } else { s0 };
+        s1 = if f1 { (s1 << 16) | w1 } else { s1 };
+        s2 = if f2 { (s2 << 16) | w2 } else { s2 };
+        s3 = if f3 { (s3 << 16) | w3 } else { s3 };
+        let consumed = (2 * (c3 + u32::from(f3))) as usize;
+        rem = &rem[..rem.len() - consumed];
     }
 
     state = [s0, s1, s2, s3];
-    while i < n {
-        dst[i] = step_and_refill(&mut state[i & 3], &lut, data, &mut pos, header_end)?;
-        i += 1;
+    for out4 in chunks.by_ref() {
+        out4[0] = rans_step_and_refill_tail(&mut state[0], &lut, &mut rem)?;
+        out4[1] = rans_step_and_refill_tail(&mut state[1], &lut, &mut rem)?;
+        out4[2] = rans_step_and_refill_tail(&mut state[2], &lut, &mut rem)?;
+        out4[3] = rans_step_and_refill_tail(&mut state[3], &lut, &mut rem)?;
+    }
+    for (lane, slot) in chunks.into_remainder().iter_mut().enumerate() {
+        *slot = rans_step_and_refill_tail(&mut state[lane], &lut, &mut rem)?;
     }
 
     for s in state {
         check(s == RANS_LOWER, "Invalid final rANS state")?;
     }
-    check(pos == header_end, "Trailing rANS bitstream bytes")?;
+    check(rem.is_empty(), "Trailing rANS bitstream bytes")?;
     Ok(())
 }
 
@@ -2765,4 +2890,118 @@ pub fn decode_atlas_with<D: FrameDecoder>(data: &[u8], decoder: &mut D) -> Resul
         header: planes.header,
         splats,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rans_plane_branchless_decode_edge_lengths_and_corrupt_streams() {
+        let mut seed = 0x5EED_CAFE_1234_5678u64;
+        let mut next_u8 = || -> u8 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) & 0xFF) as u8
+        };
+
+        for &len in &[0usize, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 63, 64, 65, 1025] {
+            let mut src = Vec::with_capacity(len);
+            for i in 0..len {
+                // Skewed residual-like distribution with occasional wide values
+                let b = if (i % 7) == 0 {
+                    next_u8()
+                } else {
+                    next_u8() & 7
+                };
+                src.push(b);
+            }
+            let enc = rans_encode_plane(&src);
+            let mut dec = vec![0xAAu8; len];
+            rans_decode_plane(&enc, &mut dec).unwrap();
+            assert_eq!(dec, src, "rans plane roundtrip mismatch at len={len}");
+        }
+
+        // Constant plane
+        let c_src = vec![42u8; 37];
+        let c_enc = rans_encode_plane(&c_src);
+        let mut c_dec = vec![0u8; 37];
+        rans_decode_plane(&c_enc, &mut c_dec).unwrap();
+        assert_eq!(c_dec, c_src);
+
+        // Adversarial: truncated renorm stream, trailing renorm bytes, and corrupt final state
+        let mut big = Vec::with_capacity(513);
+        for _ in 0..513 {
+            big.push(next_u8());
+        }
+        let enc = rans_encode_plane(&big);
+        let m = usize::from(enc[1]) + 1;
+        let header_end = 2 + m * 3;
+        let stream_end = enc.len() - 16;
+        assert!(stream_end > header_end + 16);
+
+        // Drop 2 bytes from the renorm stream -> must error cleanly without panic
+        let mut trunc = Vec::with_capacity(enc.len() - 2);
+        trunc.extend_from_slice(&enc[..stream_end - 2]);
+        trunc.extend_from_slice(&enc[stream_end..]);
+        let mut out = vec![0u8; big.len()];
+        assert!(rans_decode_plane(&trunc, &mut out).is_err());
+
+        // Insert 2 extra zero bytes into the renorm stream -> trailing bytes error
+        let mut extra = Vec::with_capacity(enc.len() + 2);
+        extra.extend_from_slice(&enc[..header_end]);
+        extra.extend_from_slice(&[0u8, 0u8]);
+        extra.extend_from_slice(&enc[header_end..]);
+        assert!(rans_decode_plane(&extra, &mut out).is_err());
+    }
+
+    #[test]
+    fn predictors_u8_and_u16_split_edge_shapes_and_qmax() {
+        let mut seed = 0x1234_ABCD_9876_5432u64;
+        let mut next_u16 = || -> u16 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 32) & 0x0FFF) as u16
+        };
+
+        for &(w, h) in &[(1usize, 1usize), (1, 5), (5, 1), (13, 7)] {
+            let n = w * h;
+            let vals: Vec<u16> = (0..n).map(|_| next_u16()).collect();
+            let bytes: Vec<u8> = vals.iter().map(|&v| (v & 0xFF) as u8).collect();
+            let qmax = 4095u16;
+
+            for pred in [
+                AtlasPredictor::Raw,
+                AtlasPredictor::LeftDelta,
+                AtlasPredictor::Med2d,
+                AtlasPredictor::Paeth2d,
+            ] {
+                let p8 = predict_plane_u8(&bytes, w, h, pred);
+                let u8_out = unpredict_plane_u8(p8, w, h, pred);
+                assert_eq!(u8_out, bytes, "u8 mismatch for {pred:?} {w}x{h}");
+
+                let (hi, lo) = predict_plane_u16_split(&vals, w, h, pred);
+                let (uhi, ulo) = unpredict_plane_u16_split(hi.clone(), lo.clone(), w, h, pred, qmax)
+                    .unwrap();
+                let restored: Vec<u16> = uhi
+                    .iter()
+                    .zip(&ulo)
+                    .map(|(&hb, &lb)| (u16::from(hb) << 8) | u16::from(lb))
+                    .collect();
+                assert_eq!(restored, vals, "u16 mismatch for {pred:?} {w}x{h}");
+
+                // Out-of-range qmax check when any value exceeds qmax
+                if let Some(&mx) = vals.iter().max() {
+                    if mx > 0 {
+                        assert!(
+                            unpredict_plane_u16_split(hi, lo, w, h, pred, mx - 1).is_err(),
+                            "expected qmax rejection for {pred:?} {w}x{h}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
