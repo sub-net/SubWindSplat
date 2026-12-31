@@ -308,7 +308,9 @@ mod simd_x86 {
         word_last: &mut [[u32; 3]],
     ) -> [__m256i; 16] {
         let mut b = [_mm256_setzero_si256(); 16];
-        for g in 0..4usize {
+        // Fixed groups let LLVM keep the transpose intermediates in registers
+        // and branch on constant bits of the predictor masks.
+        let mut group = |g: usize| {
             let l0 = lane_off + g * 4;
             let mut r0 = _mm256_loadu_si256(p_ptr.add(l0 * n + i).cast::<__m256i>());
             let mut r1 = _mm256_loadu_si256(p_ptr.add((l0 + 1) * n + i).cast::<__m256i>());
@@ -337,9 +339,8 @@ mod simd_x86 {
             let mut v1 = _mm256_unpackhi_epi16(a0, a1);
             let mut v2 = _mm256_unpacklo_epi16(a2, a3);
             let mut v3 = _mm256_unpackhi_epi16(a2, a3);
-            let mode = (modes_half >> (g * 4)) & 7;
-            if mode != 0 {
-                let order = (mode & 3) as usize;
+            let order = ((modes_half >> (g * 4)) & 3) as usize;
+            if order != 0 {
                 let last = &mut word_last[g];
                 for stage in (0..order).rev() {
                     prefix_sum_u32_32(&mut v0, &mut v1, &mut v2, &mut v3, &mut last[stage]);
@@ -349,7 +350,11 @@ mod simd_x86 {
             b[4 + g] = v1;
             b[8 + g] = v2;
             b[12 + g] = v3;
-        }
+        };
+        group(0);
+        group(1);
+        group(2);
+        group(3);
         let mut c = [_mm256_setzero_si256(); 16];
         for q in [0usize, 4, 8, 12] {
             for m in 0..2 {
