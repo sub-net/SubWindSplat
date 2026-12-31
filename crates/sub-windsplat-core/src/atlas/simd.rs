@@ -294,8 +294,8 @@ mod x86_impl {
             return;
         }
         let rp = row.as_mut_ptr();
-        let mut carry = *rp;
-        let mut c = 1usize;
+        let mut carry = 0u8;
+        let mut c = 0usize;
         let shuf15 = _mm256_set1_epi8(15);
         while c + 32 <= w {
             let mut v = _mm256_loadu_si256(rp.add(c).cast::<__m256i>());
@@ -319,7 +319,10 @@ mod x86_impl {
         }
     }
 
-    #[cfg(any(feature = "std", target_feature = "sse2"))]
+    #[cfg(any(
+        feature = "std",
+        all(target_feature = "sse2", not(target_feature = "avx2"))
+    ))]
     #[target_feature(enable = "sse2")]
     pub(super) unsafe fn predict_left_delta_sse2(cur: &[u8], dst: &mut [u8]) {
         let w = cur.len().min(dst.len());
@@ -338,7 +341,10 @@ mod x86_impl {
         }
     }
 
-    #[cfg(any(feature = "std", target_feature = "sse2"))]
+    #[cfg(any(
+        feature = "std",
+        all(target_feature = "sse2", not(target_feature = "avx2"))
+    ))]
     #[target_feature(enable = "sse2")]
     pub(super) unsafe fn predict_med2d_sse2(cur: &[u8], prev: &[u8], dst: &mut [u8]) {
         let w = cur.len().min(prev.len()).min(dst.len());
@@ -368,7 +374,10 @@ mod x86_impl {
         }
     }
 
-    #[cfg(any(feature = "std", target_feature = "sse2"))]
+    #[cfg(any(
+        feature = "std",
+        all(target_feature = "sse2", not(target_feature = "avx2"))
+    ))]
     #[target_feature(enable = "sse2")]
     pub(super) unsafe fn predict_paeth2d_sse2(cur: &[u8], prev: &[u8], dst: &mut [u8]) {
         let w = cur.len().min(prev.len()).min(dst.len());
@@ -415,7 +424,10 @@ mod x86_impl {
         }
     }
 
-    #[cfg(any(feature = "std", target_feature = "sse2"))]
+    #[cfg(any(
+        feature = "std",
+        all(target_feature = "sse2", not(target_feature = "avx2"))
+    ))]
     #[target_feature(enable = "sse2")]
     pub(super) unsafe fn unpredict_left_delta_sse2(row: &mut [u8]) {
         let w = row.len();
@@ -423,8 +435,8 @@ mod x86_impl {
             return;
         }
         let rp = row.as_mut_ptr();
-        let mut carry = *rp;
-        let mut c = 1usize;
+        let mut carry = 0u8;
+        let mut c = 0usize;
         while c + 16 <= w {
             let mut v = _mm_loadu_si128(rp.add(c).cast::<__m128i>());
             v = _mm_add_epi8(v, _mm_slli_si128::<1>(v));
@@ -575,8 +587,8 @@ mod neon_impl {
         }
         let rp = row.as_mut_ptr();
         let zero = vdupq_n_u8(0);
-        let mut carry = *rp;
-        let mut c = 1usize;
+        let mut carry = 0u8;
+        let mut c = 0usize;
         while c + 16 <= w {
             let mut v = vld1q_u8(rp.add(c));
             v = vaddq_u8(v, vextq_u8(zero, v, 15));
@@ -693,8 +705,8 @@ mod wasm_impl {
         }
         let rp = row.as_mut_ptr();
         let zero = u8x16_splat(0);
-        let mut carry = *rp;
-        let mut c = 1usize;
+        let mut carry = 0u8;
+        let mut c = 0usize;
         while c + 16 <= w {
             let mut v = v128_load(rp.add(c).cast::<v128>());
             v = i8x16_add(
@@ -995,4 +1007,258 @@ pub fn compute_pos_bounds_raw_simd(splats: &[Gaussian3D]) -> ([f32; 3], [f32; 3]
 #[inline]
 pub fn compute_pos_bounds_simd(splats: &[Gaussian3D]) -> ([f32; 3], [f32; 3]) {
     finalize_pos_bounds(compute_pos_bounds_raw_simd(splats))
+}
+
+// The first pixel is relative to the preceding row's first pixel. All subsequent
+// deltas are relative to the left neighbour, including across vector boundaries.
+#[inline]
+fn restore_tail(hi: &mut [u8], lo: &mut [u8], mut carry: u16) {
+    for (h, l) in hi.iter_mut().zip(lo) {
+        let z = u16::from_be_bytes([*h, *l]);
+        carry = carry.wrapping_add((z >> 1) ^ (0u16.wrapping_sub(z & 1)));
+        [*h, *l] = carry.to_be_bytes();
+    }
+}
+
+pub(super) fn restore_position_row(hi: &mut [u8], lo: &mut [u8], carry: u16) {
+    assert_eq!(hi.len(), lo.len());
+    #[cfg(all(target_arch = "x86_64", any(feature = "std", target_feature = "avx2")))]
+    {
+        #[cfg(feature = "std")]
+        let enabled = std::is_x86_feature_detected!("avx2");
+        #[cfg(not(feature = "std"))]
+        let enabled = true;
+        if enabled && hi.len() >= 16 {
+            // SAFETY: AVX2 detected or guaranteed by target, equal plane lengths.
+            return unsafe { restore_avx2(hi, lo, carry) };
+        }
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if hi.len() >= 8 {
+        // SAFETY: SSE2 is a target feature and both planes have equal length.
+        return unsafe { restore_sse2(hi, lo, carry) };
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if hi.len() >= 8 {
+        // SAFETY: NEON is enabled and both planes have equal length.
+        return unsafe { restore_neon(hi, lo, carry) };
+    }
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    if hi.len() >= 8 {
+        // SAFETY: SIMD128 is enabled and both planes have equal length.
+        return unsafe { restore_wasm(hi, lo, carry) };
+    }
+    restore_tail(hi, lo, carry)
+}
+
+#[cfg(all(target_arch = "x86_64", any(feature = "std", target_feature = "avx2")))]
+#[target_feature(enable = "avx2")]
+unsafe fn restore_avx2(hi: &mut [u8], lo: &mut [u8], mut carry: u16) {
+    use core::arch::x86_64::*;
+    let n = hi.len() / 16 * 16;
+    let mask = _mm256_set1_epi16(255);
+    let mut acc = _mm256_set1_epi16(carry as i16);
+    for (h, l) in hi.chunks_exact_mut(16).zip(lo.chunks_exact_mut(16)) {
+        // SAFETY: each chunk provides exactly 16 readable and writable bytes.
+        unsafe {
+            let a = _mm256_cvtepu8_epi16(_mm_loadu_si128(h.as_ptr().cast()));
+            let b = _mm256_cvtepu8_epi16(_mm_loadu_si128(l.as_ptr().cast()));
+            let z = _mm256_or_si256(_mm256_slli_epi16::<8>(a), b);
+            let sign = _mm256_srai_epi16::<15>(_mm256_slli_epi16::<15>(z));
+            let mut v = _mm256_xor_si256(_mm256_srli_epi16::<1>(z), sign);
+            v = _mm256_add_epi16(v, _mm256_slli_si256::<2>(v));
+            v = _mm256_add_epi16(v, _mm256_slli_si256::<4>(v));
+            v = _mm256_add_epi16(v, _mm256_slli_si256::<8>(v));
+            let last = _mm256_shuffle_epi8(v, _mm256_set1_epi16(0x0f0e));
+            v = _mm256_add_epi16(v, _mm256_permute2x128_si256::<0x08>(last, last));
+            v = _mm256_add_epi16(v, acc);
+            acc = _mm256_broadcastw_epi16(_mm_srli_si128::<14>(_mm256_extracti128_si256::<1>(v)));
+            let bytes = _mm256_packus_epi16(_mm256_and_si256(v, mask), _mm256_srli_epi16::<8>(v));
+            let split = _mm256_permute4x64_epi64::<0xd8>(bytes);
+            _mm_storeu_si128(l.as_mut_ptr().cast(), _mm256_castsi256_si128(split));
+            _mm_storeu_si128(h.as_mut_ptr().cast(), _mm256_extracti128_si256::<1>(split));
+        }
+    }
+    carry = _mm256_extract_epi16::<0>(acc) as u16;
+    restore_tail(&mut hi[n..], &mut lo[n..], carry);
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[target_feature(enable = "sse2")]
+unsafe fn restore_sse2(hi: &mut [u8], lo: &mut [u8], mut carry: u16) {
+    use core::arch::x86_64::*;
+    let n = hi.len() / 8 * 8;
+    for (h, l) in hi.chunks_exact_mut(8).zip(lo.chunks_exact_mut(8)) {
+        // SAFETY: both chunks contain exactly eight bytes for each load and store.
+        unsafe {
+            let z = _mm_unpacklo_epi8(
+                _mm_loadl_epi64(l.as_ptr().cast()),
+                _mm_loadl_epi64(h.as_ptr().cast()),
+            );
+            let sign = _mm_srai_epi16::<15>(_mm_slli_epi16::<15>(z));
+            let mut v = _mm_xor_si128(_mm_srli_epi16::<1>(z), sign);
+            v = _mm_add_epi16(v, _mm_slli_si128::<2>(v));
+            v = _mm_add_epi16(v, _mm_slli_si128::<4>(v));
+            v = _mm_add_epi16(v, _mm_slli_si128::<8>(v));
+            v = _mm_add_epi16(v, _mm_set1_epi16(carry as i16));
+            carry = _mm_extract_epi16::<7>(v) as u16;
+            let bytes = _mm_packus_epi16(
+                _mm_and_si128(v, _mm_set1_epi16(255)),
+                _mm_srli_epi16::<8>(v),
+            );
+            _mm_storel_epi64(l.as_mut_ptr().cast(), bytes);
+            _mm_storel_epi64(h.as_mut_ptr().cast(), _mm_srli_si128::<8>(bytes));
+        }
+    }
+    restore_tail(&mut hi[n..], &mut lo[n..], carry);
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+unsafe fn restore_neon(hi: &mut [u8], lo: &mut [u8], mut carry: u16) {
+    use core::arch::aarch64::*;
+    let n = hi.len() / 8 * 8;
+    let zero = vdupq_n_u16(0);
+    for (h, l) in hi.chunks_exact_mut(8).zip(lo.chunks_exact_mut(8)) {
+        // SAFETY: both chunks have eight readable and writable bytes.
+        unsafe {
+            let z = vorrq_u16(
+                vshlq_n_u16::<8>(vmovl_u8(vld1_u8(h.as_ptr()))),
+                vmovl_u8(vld1_u8(l.as_ptr())),
+            );
+            let sign = vsubq_u16(zero, vandq_u16(z, vdupq_n_u16(1)));
+            let mut v = veorq_u16(vshrq_n_u16::<1>(z), sign);
+            v = vaddq_u16(v, vextq_u16::<7>(zero, v));
+            v = vaddq_u16(v, vextq_u16::<6>(zero, v));
+            v = vaddq_u16(v, vextq_u16::<4>(zero, v));
+            v = vaddq_u16(v, vdupq_n_u16(carry));
+            carry = vgetq_lane_u16::<7>(v);
+            vst1_u8(h.as_mut_ptr(), vshrn_n_u16::<8>(v));
+            vst1_u8(l.as_mut_ptr(), vmovn_u16(v));
+        }
+    }
+    restore_tail(&mut hi[n..], &mut lo[n..], carry);
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+unsafe fn restore_wasm(hi: &mut [u8], lo: &mut [u8], mut carry: u16) {
+    use core::arch::wasm32::*;
+    let n = hi.len() / 8 * 8;
+    let zero = u16x8_splat(0);
+    for (h, l) in hi.chunks_exact_mut(8).zip(lo.chunks_exact_mut(8)) {
+        // SAFETY: each chunk contains eight bytes, including the final vector.
+        unsafe {
+            let a = v128_load64_zero(h.as_ptr().cast());
+            let b = v128_load64_zero(l.as_ptr().cast());
+            let z = i8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(b, a);
+            let sign = i16x8_shr(i16x8_shl(z, 15), 15);
+            let mut v = v128_xor(u16x8_shr(z, 1), sign);
+            v = i16x8_add(v, i16x8_shuffle::<8, 0, 1, 2, 3, 4, 5, 6>(v, zero));
+            v = i16x8_add(v, i16x8_shuffle::<8, 8, 0, 1, 2, 3, 4, 5>(v, zero));
+            v = i16x8_add(v, i16x8_shuffle::<8, 8, 8, 8, 0, 1, 2, 3>(v, zero));
+            v = i16x8_add(v, u16x8_splat(carry));
+            carry = u16x8_extract_lane::<7>(v);
+            let bytes = i8x16_shuffle::<0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15>(v, v);
+            v128_store64_lane::<0>(bytes, l.as_mut_ptr().cast());
+            v128_store64_lane::<1>(bytes, h.as_mut_ptr().cast());
+        }
+    }
+    restore_tail(&mut hi[n..], &mut lo[n..], carry);
+}
+
+#[inline]
+pub(super) fn crc32c_hw(data: &[u8]) -> Option<u32> {
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(feature = "std", target_feature = "sse4.2")
+    ))]
+    {
+        #[cfg(feature = "std")]
+        let enabled = std::is_x86_feature_detected!("sse4.2");
+        #[cfg(not(feature = "std"))]
+        let enabled = true;
+        if enabled {
+            // SAFETY: SSE4.2 detected at runtime or guaranteed by the target.
+            return Some(unsafe { crc_x86(data) });
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", any(feature = "std", target_feature = "crc")))]
+    {
+        #[cfg(feature = "std")]
+        let enabled = std::arch::is_aarch64_feature_detected!("crc");
+        #[cfg(not(feature = "std"))]
+        let enabled = true;
+        if enabled {
+            // SAFETY: CRC extension detected at runtime or guaranteed by the target.
+            return Some(unsafe { crc_arm(data) });
+        }
+    }
+    let _ = data;
+    None
+}
+
+#[cfg(all(
+    target_arch = "x86_64",
+    any(feature = "std", target_feature = "sse4.2")
+))]
+#[target_feature(enable = "sse4.2")]
+unsafe fn crc_x86(data: &[u8]) -> u32 {
+    use core::arch::x86_64::*;
+    let mut crc = u64::from(u32::MAX);
+    let mut words = data.chunks_exact(8);
+    for chunk in words.by_ref() {
+        crc = _mm_crc32_u64(crc, u64::from_le_bytes(chunk.try_into().unwrap()));
+    }
+    !words
+        .remainder()
+        .iter()
+        .fold(crc as u32, |c, &b| _mm_crc32_u8(c, b))
+}
+
+#[cfg(all(target_arch = "aarch64", any(feature = "std", target_feature = "crc")))]
+#[target_feature(enable = "crc")]
+unsafe fn crc_arm(data: &[u8]) -> u32 {
+    use core::arch::aarch64::*;
+    let mut crc = u32::MAX;
+    let mut words = data.chunks_exact(8);
+    for chunk in words.by_ref() {
+        crc = __crc32cd(crc, u64::from_le_bytes(chunk.try_into().unwrap()));
+    }
+    !words.remainder().iter().fold(crc, |c, &b| __crc32cb(c, b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    #[test]
+    fn simd_position_prefix_matches_scalar_across_carries_and_tails() {
+        for n in 0..=70 {
+            let mut hi: Vec<_> = (0..n).map(|i| (i * 197 + 19) as u8).collect();
+            let mut lo: Vec<_> = (0..n).map(|i| (i * 43 + 37) as u8).collect();
+            let (mut h, mut l) = (hi.clone(), lo.clone());
+            restore_tail(&mut h, &mut l, 0xfffc);
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            {
+                let (mut a, mut b) = (hi.clone(), lo.clone());
+                // SAFETY: SSE2 is a target feature and both input lengths are n.
+                unsafe { restore_sse2(&mut a, &mut b, 0xfffc) };
+                assert_eq!((&a, &b), (&h, &l));
+            }
+            restore_position_row(&mut hi, &mut lo, 0xfffc);
+            assert_eq!((hi, lo), (h, l));
+        }
+    }
+
+    #[test]
+    fn crc32c_matches_scalar_with_misaligned_tails() {
+        let data: Vec<_> = (0..4097).map(|i| (i * 73 + 231) as u8).collect();
+        for n in (0..=80).chain([4095, 4096]) {
+            let bytes = &data[1..][..n];
+            assert_eq!(
+                super::super::wire::crc32c(bytes),
+                super::super::wire::crc32c_scalar(bytes)
+            );
+        }
+    }
 }

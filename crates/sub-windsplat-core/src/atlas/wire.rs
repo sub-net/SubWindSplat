@@ -56,6 +56,10 @@ const CRC32C_TABLE: [u32; 256] = {
 /// Compute CRC-32C (Castagnoli, iSCSI / RFC 3720) over `data`.
 #[inline]
 pub fn crc32c(data: &[u8]) -> u32 {
+    super::simd::crc32c_hw(data).unwrap_or_else(|| crc32c_scalar(data))
+}
+
+pub(super) fn crc32c_scalar(data: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &b in data {
         crc = CRC32C_TABLE[((crc ^ u32::from(b)) & 0xff) as usize] ^ (crc >> 8);

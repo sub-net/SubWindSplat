@@ -116,11 +116,8 @@ fn cell_coord_scaled(val: f32, lo: f32, scale_g: f32, g_max: usize) -> usize {
         return 0;
     }
     let t = (val - lo) * scale_g;
-    if t <= 0.0 {
-        0
-    } else {
-        (t as usize).min(g_max)
-    }
+    // A saturating conversion maps negative and NaN coordinates to cell zero.
+    usize::from(t as u8).min(g_max)
 }
 
 /// Branchless 6-neighbor boundary score using a 1-cell zero-padded occupancy grid (`p = g + 2`).
@@ -146,6 +143,14 @@ fn base_importance(s: &Gaussian3D) -> f32 {
 /// Stage 1: Coarse-cell local-competition pruning with boundary retention and deterministic
 /// water-filling to `target_count`.
 pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> PruneResult {
+    prune_with_meta(splats, opts, None)
+}
+
+fn prune_with_meta(
+    splats: &[Gaussian3D],
+    opts: &AtlasOptions,
+    mut metadata: Option<&mut Vec<KeptSplatMeta>>,
+) -> PruneResult {
     let n = splats.len();
     if n == 0 {
         return PruneResult {
@@ -201,22 +206,26 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
     let mut counts = vec![0u32; g3];
     let mut occ = vec![0u8; p3];
 
+    let assign = |ids: &mut [u32], points: &[Gaussian3D], hist: &mut [u32]| {
+        for (dst, s) in ids.iter_mut().zip(points) {
+            let cx = cell_coord_scaled(s.pos[0], lo[0], scale_g[0], g_max);
+            let cy = cell_coord_scaled(s.pos[1], lo[1], scale_g[1], g_max);
+            let cz = cell_coord_scaled(s.pos[2], lo[2], scale_g[2], g_max);
+            let cid = cz * g2 + cy * g + cx;
+            *dst = cid as u32;
+            hist[cid] += 1;
+        }
+    };
     #[cfg(feature = "rayon")]
-    if n >= PRUNE_RAYON_MIN_SPLATS {
-        let chunk_size = 16_384;
+    if n >= PRUNE_RAYON_MIN_SPLATS && rayon::current_num_threads() > 1 {
+        // Limit dense histograms to the worker count even on large clouds.
+        let chunk_size = n.div_ceil(rayon::current_num_threads()).max(16_384);
         let local_counts: Vec<Vec<u32>> = cell_of
             .par_chunks_mut(chunk_size)
             .zip(splats.par_chunks(chunk_size))
-            .map(|(cid_chunk, s_chunk)| {
+            .map(|(ids, points)| {
                 let mut local = vec![0u32; g3];
-                for (dst, s) in cid_chunk.iter_mut().zip(s_chunk.iter()) {
-                    let cx = cell_coord_scaled(s.pos[0], lo[0], scale_g[0], g_max);
-                    let cy = cell_coord_scaled(s.pos[1], lo[1], scale_g[1], g_max);
-                    let cz = cell_coord_scaled(s.pos[2], lo[2], scale_g[2], g_max);
-                    let cid = cz * g2 + cy * g + cx;
-                    *dst = cid as u32;
-                    local[cid] += 1;
-                }
+                assign(ids, points, &mut local);
                 local
             })
             .collect();
@@ -225,53 +234,26 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
                 *dst += v;
             }
         }
-        for cz in 0..g {
-            let cz_g2 = cz * g2;
-            let cz_p2 = (cz + 1) * p2;
-            for cy in 0..g {
-                let row_g = cz_g2 + cy * g;
-                let row_p = cz_p2 + (cy + 1) * p + 1;
-                for cx in 0..g {
-                    if counts[row_g + cx] != 0 {
-                        occ[row_p + cx] = 1;
-                    }
-                }
-            }
-        }
     } else {
-        for (dst, s) in cell_of.iter_mut().zip(splats.iter()) {
-            let cx = cell_coord_scaled(s.pos[0], lo[0], scale_g[0], g_max);
-            let cy = cell_coord_scaled(s.pos[1], lo[1], scale_g[1], g_max);
-            let cz = cell_coord_scaled(s.pos[2], lo[2], scale_g[2], g_max);
-            let cid = cz * g2 + cy * g + cx;
-            *dst = cid as u32;
-            let prev = counts[cid];
-            counts[cid] = prev + 1;
-            if prev == 0 {
-                occ[(cz + 1) * p2 + (cy + 1) * p + (cx + 1)] = 1;
-            }
-        }
+        assign(&mut cell_of, splats, &mut counts);
     }
-
     #[cfg(not(feature = "rayon"))]
-    for (dst, s) in cell_of.iter_mut().zip(splats.iter()) {
-        let cx = cell_coord_scaled(s.pos[0], lo[0], scale_g[0], g_max);
-        let cy = cell_coord_scaled(s.pos[1], lo[1], scale_g[1], g_max);
-        let cz = cell_coord_scaled(s.pos[2], lo[2], scale_g[2], g_max);
-        let cid = cz * g2 + cy * g + cx;
-        *dst = cid as u32;
-        let prev = counts[cid];
-        counts[cid] = prev + 1;
-        if prev == 0 {
-            occ[(cz + 1) * p2 + (cy + 1) * p + (cx + 1)] = 1;
+    assign(&mut cell_of, splats, &mut counts);
+
+    for (z, slab) in counts.chunks_exact(g2).enumerate() {
+        for (y, row) in slab.chunks_exact(g).enumerate() {
+            let start = (z + 1) * p2 + (y + 1) * p + 1;
+            for (dst, &cnt) in occ[start..start + g].iter_mut().zip(row) {
+                *dst = u8::from(cnt != 0);
+            }
         }
     }
 
     // Pass 2: linear scan over counts produces occupied cells in canonical (cz, cy, cx) order
     // without sorting, computing branchless 6-neighbor boundary scores in one pass.
-    let mut active_cells: Vec<u32> = Vec::with_capacity(g2.min(n));
     let mut active_caps: Vec<u32> = Vec::with_capacity(g2.min(n));
-    let mut active_id_of = vec![u32::MAX; g3];
+    // Reuse each count slot for its active ID once its capacity has been saved.
+    let mut active_id_of = counts;
     let mut bscores: Vec<f32> = Vec::with_capacity(g2.min(n));
     let mut boundary_total = 0u32;
 
@@ -281,11 +263,10 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
             let row = cz_g2 + cy * g;
             for cx in 0..g {
                 let cid = row + cx;
-                let cnt = counts[cid];
+                let cnt = active_id_of[cid];
                 if cnt != 0 {
-                    let aid = active_cells.len() as u32;
+                    let aid = active_caps.len() as u32;
                     active_id_of[cid] = aid;
-                    active_cells.push(cid as u32);
                     active_caps.push(cnt);
                     let b = padded_boundary_score(&occ, cx, cy, cz, p, p2);
                     if b > 0.0 {
@@ -297,16 +278,50 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
         }
     }
 
-    let num_occ = active_cells.len();
+    drop(occ);
+    let num_occ = active_caps.len();
 
-    // Fast path when no pruning is requested: keep every splat deterministically.
-    if target >= n {
-        return PruneResult {
-            kept_indices: (0..n).collect(),
+    // WSAP needs the same occupancy and competition results. Reuse the dense-to-active
+    // map instead of rebuilding a second grid and projecting all positions again.
+    let mut finish = |kept_indices: Vec<usize>, boundary_cells_retained| {
+        if let Some(kept) = metadata.as_mut() {
+            kept.reserve(kept_indices.len());
+            let mut best = vec![usize::MAX; num_occ];
+            for &orig_idx in &kept_indices {
+                let aid = active_id_of[cell_of[orig_idx] as usize] as usize;
+                let importance = base_importance(&splats[orig_idx]);
+                let boundary_score = bscores[aid];
+                if boundary_score > 0.0 {
+                    let slot = &mut best[aid];
+                    let (score, idx) = kept
+                        .get(*slot)
+                        .map_or((f32::NEG_INFINITY, usize::MAX), |m| {
+                            (m.importance, m.orig_idx)
+                        });
+                    if importance > score || (importance == score && orig_idx < idx) {
+                        *slot = kept.len();
+                    }
+                }
+                kept.push(KeptSplatMeta {
+                    orig_idx,
+                    importance,
+                    boundary_score,
+                    is_boundary_rep: false,
+                });
+            }
+            for pos in best.into_iter().filter(|&i| i != usize::MAX) {
+                kept[pos].is_boundary_rep = true;
+            }
+        }
+        PruneResult {
+            kept_indices,
             occupied_cells: num_occ as u32,
             boundary_cells_total: boundary_total,
-            boundary_cells_retained: boundary_total,
-        };
+            boundary_cells_retained,
+        }
+    };
+    if target >= n {
+        return finish((0..n).collect(), boundary_total);
     }
 
     // Pass 3: guaranteed boundary floor + deterministic proportional water-filling BEFORE
@@ -342,10 +357,11 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
         }
         let mut ranked: Vec<(f32, usize)> =
             boundary_aids.iter().map(|&a| (cell_max[a], a)).collect();
-        ranked.sort_unstable_by(|x, y| {
-            y.0.total_cmp(&x.0)
-                .then_with(|| active_cells[x.1].cmp(&active_cells[y.1]))
-        });
+        if target < ranked.len() {
+            ranked.select_nth_unstable_by(target - 1, |x, y| {
+                y.0.total_cmp(&x.0).then_with(|| x.1.cmp(&y.1))
+            });
+        }
         for &(_, a) in ranked.iter().take(target) {
             keep[a] = 1;
             allocated += 1;
@@ -400,10 +416,11 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
                     candidates.push((w, a));
                 }
             }
-            candidates.sort_unstable_by(|x, y| {
-                y.0.total_cmp(&x.0)
-                    .then_with(|| active_cells[x.1].cmp(&active_cells[y.1]))
-            });
+            if rem < candidates.len() {
+                candidates.select_nth_unstable_by(rem - 1, |x, y| {
+                    y.0.total_cmp(&x.0).then_with(|| x.1.cmp(&y.1))
+                });
+            }
             for &(_, a) in candidates.iter().take(rem) {
                 keep[a] += 1;
             }
@@ -412,12 +429,12 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
     }
 
     // Pass 4: build compact u32-only CSR buckets ONLY for partially-pruned cells (0 < k < cap).
-    let mut partial_offsets = vec![0usize; num_occ + 1];
+    let mut partial_cursor = vec![0usize; num_occ];
     let mut partial_tasks: Vec<(usize, usize, usize)> = Vec::with_capacity(num_occ);
     let mut partial_total = 0usize;
     let mut boundary_retained = 0u32;
     for a in 0..num_occ {
-        partial_offsets[a] = partial_total;
+        partial_cursor[a] = partial_total;
         let k = keep[a];
         let cap = active_caps[a] as usize;
         if k > 0 && bscores[a] > 0.0 {
@@ -428,10 +445,8 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
             partial_total += cap;
         }
     }
-    partial_offsets[num_occ] = partial_total;
 
     let mut kept_indices = Vec::with_capacity(target);
-    let mut partial_cursor = partial_offsets[..num_occ].to_vec();
     let mut partial_members = vec![0u32; partial_total];
 
     for (i, &cid) in cell_of.iter().enumerate() {
@@ -517,12 +532,12 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
         }
     }
 
-    PruneResult {
-        kept_indices,
-        occupied_cells: num_occ as u32,
-        boundary_cells_total: boundary_total,
-        boundary_cells_retained: boundary_retained,
-    }
+    drop(partial_members);
+    drop(partial_tasks);
+    drop(partial_cursor);
+    drop(active_caps);
+    drop(keep);
+    finish(kept_indices, boundary_retained)
 }
 
 /// Per-kept-splat metadata returned by [`prune_local_competition_detailed`] for progressive
@@ -549,86 +564,8 @@ pub(crate) fn prune_local_competition_detailed(
     splats: &[Gaussian3D],
     opts: &AtlasOptions,
 ) -> DetailedPruneResult {
-    let base = prune_local_competition(splats, opts);
-    let n = splats.len();
-    if n == 0 || base.kept_indices.is_empty() {
-        return DetailedPruneResult {
-            kept: Vec::new(),
-            occupied_cells: base.occupied_cells,
-            boundary_cells_total: base.boundary_cells_total,
-            boundary_cells_retained: base.boundary_cells_retained,
-        };
-    }
-
-    let g = opts.grid_resolution.clamp(4, 64) as usize;
-    let g_max = g - 1;
-    let g2 = g * g;
-    let g3 = g2 * g;
-    let p = g + 2;
-    let p2 = p * p;
-    let p3 = p2 * p;
-    let (lo, hi) = compute_pos_bounds(splats);
-    let gf = g as f32;
-    let scale_g = [
-        if hi[0] > lo[0] {
-            gf / (hi[0] - lo[0])
-        } else {
-            0.0
-        },
-        if hi[1] > lo[1] {
-            gf / (hi[1] - lo[1])
-        } else {
-            0.0
-        },
-        if hi[2] > lo[2] {
-            gf / (hi[2] - lo[2])
-        } else {
-            0.0
-        },
-    ];
-
-    // Reconstruct full-cloud padded occupancy so boundary cells match Stage 1 exactly.
-    let mut occ = vec![0u8; p3];
-    for s in splats {
-        let cx = cell_coord_scaled(s.pos[0], lo[0], scale_g[0], g_max);
-        let cy = cell_coord_scaled(s.pos[1], lo[1], scale_g[1], g_max);
-        let cz = cell_coord_scaled(s.pos[2], lo[2], scale_g[2], g_max);
-        occ[(cz + 1) * p2 + (cy + 1) * p + (cx + 1)] = 1;
-    }
-
-    // Track the single highest-importance kept splat in each exterior boundary cell:
-    // (best_importance, best_orig_idx, best_k_pos) so ties break strictly by `orig_idx`.
-    let mut best_in_cell: Vec<(f32, usize, usize)> =
-        vec![(f32::NEG_INFINITY, usize::MAX, usize::MAX); g3];
-    let mut kept = Vec::with_capacity(base.kept_indices.len());
-    for (k_pos, &orig_idx) in base.kept_indices.iter().enumerate() {
-        let s = &splats[orig_idx];
-        let cx = cell_coord_scaled(s.pos[0], lo[0], scale_g[0], g_max);
-        let cy = cell_coord_scaled(s.pos[1], lo[1], scale_g[1], g_max);
-        let cz = cell_coord_scaled(s.pos[2], lo[2], scale_g[2], g_max);
-        let cid = cz * g2 + cy * g + cx;
-        let bscore = padded_boundary_score(&occ, cx, cy, cz, p, p2);
-        let imp = base_importance(s);
-        if bscore > 0.0 {
-            let entry = &mut best_in_cell[cid];
-            if imp > entry.0 || (imp == entry.0 && orig_idx < entry.1) {
-                *entry = (imp, orig_idx, k_pos);
-            }
-        }
-        kept.push(KeptSplatMeta {
-            orig_idx,
-            importance: imp,
-            boundary_score: bscore,
-            is_boundary_rep: false,
-        });
-    }
-
-    for &(_, _, k_pos) in &best_in_cell {
-        if k_pos != usize::MAX {
-            kept[k_pos].is_boundary_rep = true;
-        }
-    }
-
+    let mut kept = Vec::new();
+    let base = prune_with_meta(splats, opts, Some(&mut kept));
     DetailedPruneResult {
         kept,
         occupied_cells: base.occupied_cells,

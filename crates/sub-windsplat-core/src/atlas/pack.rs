@@ -248,6 +248,13 @@ impl DecodedAtlasPlanes {
     /// Pack decoded quantized planes into `splat_count` [`GpuPackedSplat`] records
     /// using the exact integer bit-packing performed by `atlas_unpack.wgsl`.
     pub fn pack_gpu_splats(&self) -> Vec<GpuPackedSplat> {
+        self.gpu_records()
+            .into_iter()
+            .map(|words| GpuPackedSplat { words })
+            .collect()
+    }
+
+    fn gpu_records(&self) -> Vec<[u32; 4]> {
         let n = self.header.splat_count as usize;
         let pos_bits = u32::from(self.header.pos_bits);
         let qmax = (1u32 << pos_bits) - 1;
@@ -284,17 +291,15 @@ impl DecodedAtlasPlanes {
                         | ((b0 >> 1) << 2)
                         | ((b1 >> 1) << 9)
                         | ((b2 & 0x7f) << 16);
-                    out.push(GpuPackedSplat {
-                        words: [
-                            px16 | (py16 << 16),
-                            pz16 | (u32::from(sx[i]) << 16) | (u32::from(sy[i]) << 24),
-                            u32::from(sz[i]) | (rot24 << 8),
-                            u32::from(dc_r[i])
-                                | (u32::from(dc_g[i]) << 8)
-                                | (u32::from(dc_b[i]) << 16)
-                                | (u32::from(op[i]) << 24),
-                        ],
-                    });
+                    out.push([
+                        px16 | (py16 << 16),
+                        pz16 | (u32::from(sx[i]) << 16) | (u32::from(sy[i]) << 24),
+                        u32::from(sz[i]) | (rot24 << 8),
+                        u32::from(dc_r[i])
+                            | (u32::from(dc_g[i]) << 8)
+                            | (u32::from(dc_b[i]) << 16)
+                            | (u32::from(op[i]) << 24),
+                    ]);
                 }
             } else {
                 for i in 0..n {
@@ -312,17 +317,15 @@ impl DecodedAtlasPlanes {
                         | ((b0 >> 1) << 2)
                         | ((b1 >> 1) << 9)
                         | ((b2 & 0x7f) << 16);
-                    out.push(GpuPackedSplat {
-                        words: [
-                            px16 | (py16 << 16),
-                            pz16 | (u32::from(sx[i]) << 16) | (u32::from(sy[i]) << 24),
-                            u32::from(sz[i]) | (rot24 << 8),
-                            u32::from(dc_r[i])
-                                | (u32::from(dc_g[i]) << 8)
-                                | (u32::from(dc_b[i]) << 16)
-                                | (u32::from(op[i]) << 24),
-                        ],
-                    });
+                    out.push([
+                        px16 | (py16 << 16),
+                        pz16 | (u32::from(sx[i]) << 16) | (u32::from(sy[i]) << 24),
+                        u32::from(sz[i]) | (rot24 << 8),
+                        u32::from(dc_r[i])
+                            | (u32::from(dc_g[i]) << 8)
+                            | (u32::from(dc_b[i]) << 16)
+                            | (u32::from(op[i]) << 24),
+                    ]);
                 }
             }
         } else {
@@ -352,17 +355,15 @@ impl DecodedAtlasPlanes {
                 let c1 = (u1 * 127 + 511) / 1023;
                 let c2 = (u2 * 127 + 511) / 1023;
                 let rot24 = k | (c0 << 2) | (c1 << 9) | (c2 << 16);
-                out.push(GpuPackedSplat {
-                    words: [
-                        px16 | (py16 << 16),
-                        pz16 | (u32::from(sx[i]) << 16) | (u32::from(sy[i]) << 24),
-                        u32::from(sz[i]) | (rot24 << 8),
-                        u32::from(dc_r[i])
-                            | (u32::from(dc_g[i]) << 8)
-                            | (u32::from(dc_b[i]) << 16)
-                            | (u32::from(op[i]) << 24),
-                    ],
-                });
+                out.push([
+                    px16 | (py16 << 16),
+                    pz16 | (u32::from(sx[i]) << 16) | (u32::from(sy[i]) << 24),
+                    u32::from(sz[i]) | (rot24 << 8),
+                    u32::from(dc_r[i])
+                        | (u32::from(dc_g[i]) << 8)
+                        | (u32::from(dc_b[i]) << 16)
+                        | (u32::from(op[i]) << 24),
+                ]);
             }
         }
         out
@@ -371,12 +372,7 @@ impl DecodedAtlasPlanes {
     /// Flat `4 * splat_count` `u32` words matching [`Self::pack_gpu_splats`] directly (zero
     /// intermediate `Vec<GpuPackedSplat>`).
     pub fn pack_gpu_splats_flat(&self) -> Vec<u32> {
-        let packed = self.pack_gpu_splats();
-        let mut flat = Vec::with_capacity(packed.len() * 4);
-        for s in packed {
-            flat.extend_from_slice(&s.words);
-        }
-        flat
+        self.gpu_records().into_flattened()
     }
 
     /// Dequantize positions directly into a flat `3 * splat_count` `Vec<f32>` (`[x, y, z, ...]`)
@@ -582,14 +578,12 @@ impl DecodedAtlasPlanes {
 
 #[inline(always)]
 fn quantize_u16_scaled(val: f32, lo: f32, scale_qmax: f32, qmax: u32) -> u16 {
-    if !val.is_finite() || scale_qmax == 0.0 {
-        return 0;
-    }
     let t = (val - lo) * scale_qmax;
-    if t <= 0.0 {
-        0
+    // Saturating float casts handle negative values, zero scales and NaN.
+    if val.is_finite() {
+        ((t + 0.5) as u16).min(qmax as u16)
     } else {
-        ((t + 0.5) as u32).min(qmax) as u16
+        0
     }
 }
 
@@ -603,14 +597,12 @@ fn dequantize_u16(q: u16, lo: f32, hi: f32, qmax: u32) -> f32 {
 
 #[inline(always)]
 fn quantize_u8_scaled(val: f32, lo: f32, scale_255: f32) -> u8 {
-    if !val.is_finite() || scale_255 == 0.0 {
-        return 0;
-    }
     let t = (val - lo) * scale_255;
-    if t <= 0.0 {
-        0
+    // Saturating float casts handle negative values, zero scales and NaN.
+    if val.is_finite() {
+        (t + 0.5) as u8
     } else {
-        ((t + 0.5) as u32).min(255) as u8
+        0
     }
 }
 
@@ -1144,39 +1136,19 @@ fn unpredict_plane_u16_split(
     let mut max_v = 0u16;
 
     if pred == AtlasPredictor::LeftDelta {
-        // LeftDelta only depends on `col 0` of the previous row — zero row-buffer allocations.
-        let mut prev_col0 = zigzag_decode_u16((u16::from(hi[0]) << 8) | u16::from(lo[0]));
-        let mut left = prev_col0;
-        hi[0] = (left >> 8) as u8;
-        lo[0] = left as u8;
-        max_v = max_v.max(left);
-        for (hb, lb) in hi[1..w].iter_mut().zip(&mut lo[1..w]) {
-            let z = (u16::from(*hb) << 8) | u16::from(*lb);
-            left = left.wrapping_add(zigzag_decode_u16(z));
-            *hb = (left >> 8) as u8;
-            *lb = left as u8;
-            max_v = max_v.max(left);
+        let mut col0 = 0;
+        for (rh, rl) in hi.chunks_exact_mut(w).zip(lo.chunks_exact_mut(w)) {
+            simd::restore_position_row(rh, rl, col0);
+            col0 = u16::from_be_bytes([rh[0], rl[0]]);
         }
-
-        for r in 1..h {
-            let row = r * w;
-            let rhi = &mut hi[row..row + w];
-            let rlo = &mut lo[row..row + w];
-            let z0 = (u16::from(rhi[0]) << 8) | u16::from(rlo[0]);
-            let mut left = prev_col0.wrapping_add(zigzag_decode_u16(z0));
-            prev_col0 = left;
-            rhi[0] = (left >> 8) as u8;
-            rlo[0] = left as u8;
-            max_v = max_v.max(left);
-            for (hb, lb) in rhi[1..].iter_mut().zip(&mut rlo[1..]) {
-                let z = (u16::from(*hb) << 8) | u16::from(*lb);
-                left = left.wrapping_add(zigzag_decode_u16(z));
-                *hb = (left >> 8) as u8;
-                *lb = left as u8;
-                max_v = max_v.max(left);
-            }
+        if qmax != u16::MAX {
+            check(
+                hi.iter()
+                    .zip(&lo)
+                    .all(|(&h, &l)| u16::from_be_bytes([h, l]) <= qmax),
+                "WSA1 quantized position exceeds pos_bits",
+            )?;
         }
-        check(max_v <= qmax, "WSA1 quantized position exceeds pos_bits")?;
         return Ok((hi, lo));
     }
 
@@ -1293,11 +1265,13 @@ struct RansEncSym {
 }
 
 #[inline(always)]
-fn rans_enc_step(x: &mut u32, sym: RansEncSym, out: &mut Vec<u8>) {
-    if (*x >> (32 - RANS_BITS)) >= sym.width {
-        out.extend_from_slice(&(*x as u16).to_le_bytes());
-        *x >>= 16;
-    }
+fn rans_enc_step(x: &mut u32, sym: RansEncSym, words: &mut [[u8; 2]], used: &mut usize) {
+    // At most one 16-bit word per input byte. Speculatively write the next
+    // slot and advance only on renormalization, keeping all four lanes independent.
+    words[*used] = (*x as u16).to_le_bytes();
+    let emit = u32::from((*x >> (32 - RANS_BITS)) >= sym.width);
+    *used += emit as usize;
+    *x >>= emit * 16;
     let q = ((u64::from(*x) * sym.recip) >> 44) as u32;
     *x = *x + q * (RANS_TOTAL - sym.width) + sym.base;
 }
@@ -1352,7 +1326,9 @@ pub(crate) fn rans_encode_plane(src: &[u8]) -> Vec<u8> {
         recip: 0,
     }; 256];
     let mut sum = 0u32;
-    let mut active_syms = Vec::with_capacity(active_count);
+    let mut out = Vec::with_capacity(2 + active_count * 3 + n + 16);
+    out.push(1);
+    out.push((active_count - 1) as u8);
     for (sym, &w) in freq.iter().enumerate() {
         if w != 0 {
             enc_tab[sym] = RansEncSym {
@@ -1361,30 +1337,30 @@ pub(crate) fn rans_encode_plane(src: &[u8]) -> Vec<u8> {
                 recip: RANS_RECIP_U64[w as usize],
             };
             sum += w;
-            active_syms.push((sym as u8, w as u16));
+            out.push(sym as u8);
+            out.extend_from_slice(&(w as u16).to_le_bytes());
         }
-    }
-
-    let mut out = Vec::with_capacity(2 + active_syms.len() * 3 + n + 16);
-    out.push(1u8);
-    out.push((active_syms.len() - 1) as u8);
-    for (sym, w) in active_syms {
-        out.push(sym);
-        out.extend_from_slice(&w.to_le_bytes());
     }
 
     let mut state = [RANS_LOWER; 4];
     let full = n & !3;
+    let mut words = [[0u8; 2]; 256];
+    let mut used = 0;
     for i in (full..n).rev() {
         let sym = enc_tab[usize::from(src[i])];
-        rans_enc_step(&mut state[i & 3], sym, &mut out);
+        rans_enc_step(&mut state[i & 3], sym, &mut words, &mut used);
     }
+    out.extend_from_slice(words[..used].as_flattened());
     let [mut s0, mut s1, mut s2, mut s3] = state;
-    for c in src[..full].chunks_exact(4).rev() {
-        rans_enc_step(&mut s3, enc_tab[usize::from(c[3])], &mut out);
-        rans_enc_step(&mut s2, enc_tab[usize::from(c[2])], &mut out);
-        rans_enc_step(&mut s1, enc_tab[usize::from(c[1])], &mut out);
-        rans_enc_step(&mut s0, enc_tab[usize::from(c[0])], &mut out);
+    for block in src[..full].rchunks(words.len()) {
+        used = 0;
+        for c in block.chunks_exact(4).rev() {
+            rans_enc_step(&mut s3, enc_tab[usize::from(c[3])], &mut words, &mut used);
+            rans_enc_step(&mut s2, enc_tab[usize::from(c[2])], &mut words, &mut used);
+            rans_enc_step(&mut s1, enc_tab[usize::from(c[1])], &mut words, &mut used);
+            rans_enc_step(&mut s0, enc_tab[usize::from(c[0])], &mut words, &mut used);
+        }
+        out.extend_from_slice(words[..used].as_flattened());
     }
     for s in [s0, s1, s2, s3] {
         out.extend_from_slice(&s.to_le_bytes());
@@ -1398,7 +1374,7 @@ fn rans_step_and_refill_tail(s: &mut u32, lut: &[u32; 4096], rem: &mut &[u8]) ->
     let r = *s & (RANS_TOTAL - 1);
     let e = lut[r as usize];
     let sym = e as u8;
-    *s = ((e >> 20) + 1) * (*s >> RANS_BITS) + r - ((e >> 8) & (RANS_TOTAL - 1));
+    *s = ((e >> 20) + 1) * (*s >> RANS_BITS) + ((e >> 8) & (RANS_TOTAL - 1));
     if *s < RANS_LOWER {
         let Some(pair) = rem.last_chunk::<2>() else {
             return Err(Error::Invalid("Truncated rANS bitstream"));
@@ -1447,8 +1423,15 @@ pub(crate) fn rans_decode_plane(data: &[u8], dst: &mut [u8]) -> Result<()> {
             width > 0 && sum + width <= RANS_TOTAL,
             "Invalid rANS frequency",
         )?;
-        let entry = ((width - 1) << 20) | (sum << 8) | u32::from(sym);
-        lut[sum as usize..(sum + width) as usize].fill(entry);
+        // Cache each slot's offset within its symbol to avoid subtracting the
+        // cumulative frequency on the state dependency chain.
+        let entry = ((width - 1) << 20) | u32::from(sym);
+        for (i, slot) in lut[sum as usize..(sum + width) as usize]
+            .iter_mut()
+            .enumerate()
+        {
+            *slot = entry | ((i as u32) << 8);
+        }
         sum += width;
     }
     check(sum == RANS_TOTAL, "Incomplete rANS frequency table")?;
@@ -1483,10 +1466,10 @@ pub(crate) fn rans_decode_plane(data: &[u8], dst: &mut [u8]) -> Result<()> {
         out4[1] = e1 as u8;
         out4[2] = e2 as u8;
         out4[3] = e3 as u8;
-        s0 = ((e0 >> 20) + 1) * (s0 >> RANS_BITS) + r0 - ((e0 >> 8) & (RANS_TOTAL - 1));
-        s1 = ((e1 >> 20) + 1) * (s1 >> RANS_BITS) + r1 - ((e1 >> 8) & (RANS_TOTAL - 1));
-        s2 = ((e2 >> 20) + 1) * (s2 >> RANS_BITS) + r2 - ((e2 >> 8) & (RANS_TOTAL - 1));
-        s3 = ((e3 >> 20) + 1) * (s3 >> RANS_BITS) + r3 - ((e3 >> 8) & (RANS_TOTAL - 1));
+        s0 = ((e0 >> 20) + 1) * (s0 >> RANS_BITS) + ((e0 >> 8) & (RANS_TOTAL - 1));
+        s1 = ((e1 >> 20) + 1) * (s1 >> RANS_BITS) + ((e1 >> 8) & (RANS_TOTAL - 1));
+        s2 = ((e2 >> 20) + 1) * (s2 >> RANS_BITS) + ((e2 >> 8) & (RANS_TOTAL - 1));
+        s3 = ((e3 >> 20) + 1) * (s3 >> RANS_BITS) + ((e3 >> 8) & (RANS_TOTAL - 1));
 
         let word = u64::from_le_bytes(*tail8);
         let f0 = s0 < RANS_LOWER;
@@ -2672,7 +2655,9 @@ impl DecodedRawAtlasPlanes {
         }
 
         #[cfg(feature = "rayon")]
-        if self.header.atlas_pixels() >= PARALLEL_PLANE_MIN_PIXELS {
+        if self.header.atlas_pixels() >= PARALLEL_PLANE_MIN_PIXELS
+            && rayon::current_num_threads() > 1
+        {
             return assemble_decoded_planes_parallel(self.header, raw_slots);
         }
         assemble_decoded_planes(self.header, raw_slots)
@@ -2787,13 +2772,22 @@ pub fn decode_atlas_raw_planes_with<D: FrameDecoder>(
     data: &[u8],
     decoder: &mut D,
 ) -> Result<DecodedRawAtlasPlanes> {
-    let parsed = parse_atlas_container(data)?;
+    decode_parsed_planes(parse_atlas_container(data)?, decoder)
+}
+
+fn decode_parsed_planes<D: FrameDecoder>(
+    parsed: super::wire::ParsedAtlasContainer<'_>,
+    decoder: &mut D,
+) -> Result<DecodedRawAtlasPlanes> {
     let header = parsed.header;
     let pixels = header.atlas_pixels();
     let codec = header.plane_codec();
 
     #[cfg(feature = "rayon")]
-    if codec != PlaneCodec::Zstd && pixels >= PARALLEL_PLANE_MIN_PIXELS {
+    if codec != PlaneCodec::Zstd
+        && pixels >= PARALLEL_PLANE_MIN_PIXELS
+        && rayon::current_num_threads() > 1
+    {
         let decoded: Result<Vec<(PlaneId, AtlasPredictor, Vec<u8>)>> = parsed
             .entries
             .into_par_iter()
@@ -2842,15 +2836,14 @@ pub(crate) fn decode_atlas_raw_planes_parallel_zstd(data: &[u8]) -> Result<Decod
     // Non-Zstd planes (Raw/rANS) never touch TLS ZstdCodec (prevents RefCell reentrancy).
     if codec != PlaneCodec::Zstd {
         let mut none = super::NoZstdCodec;
-        return decode_atlas_raw_planes_with(data, &mut none);
+        return decode_parsed_planes(parsed, &mut none);
     }
 
-    if pixels < PARALLEL_PLANE_MIN_PIXELS {
+    if pixels < PARALLEL_PLANE_MIN_PIXELS || rayon::current_num_threads() == 1 {
         let mut raw_slots: [Option<(AtlasPredictor, Vec<u8>)>; PlaneId::COUNT] =
             core::array::from_fn(|_| None);
         for (entry, payload) in parsed.entries {
-            let mut buf = vec![0u8; pixels];
-            with_tls_zstd(|dec| dec.decompress_exact(payload, &mut buf))?;
+            let buf = with_tls_zstd(|dec| dec.decompress_vec(payload, pixels))?;
             raw_slots[entry.plane_id as usize] = Some((entry.predictor, buf));
         }
         return assemble_raw_planes(header, raw_slots);
@@ -2860,8 +2853,7 @@ pub(crate) fn decode_atlas_raw_planes_parallel_zstd(data: &[u8]) -> Result<Decod
         .entries
         .into_par_iter()
         .map(|(entry, payload)| {
-            let mut buf = vec![0u8; pixels];
-            with_tls_zstd(|dec| dec.decompress_exact(payload, &mut buf))?;
+            let buf = with_tls_zstd(|dec| dec.decompress_vec(payload, pixels))?;
             Ok((entry.plane_id, entry.predictor, buf))
         })
         .collect();
@@ -2887,10 +2879,10 @@ pub(crate) fn decode_atlas_raw_planes_parallel_ruzstd(
     // Non-Zstd planes (Raw/rANS) never touch TLS RuzstdDecoder (prevents RefCell reentrancy).
     if codec != PlaneCodec::Zstd {
         let mut none = super::NoZstdCodec;
-        return decode_atlas_raw_planes_with(data, &mut none);
+        return decode_parsed_planes(parsed, &mut none);
     }
 
-    if pixels < PARALLEL_PLANE_MIN_PIXELS {
+    if pixels < PARALLEL_PLANE_MIN_PIXELS || rayon::current_num_threads() == 1 {
         let mut raw_slots: [Option<(AtlasPredictor, Vec<u8>)>; PlaneId::COUNT] =
             core::array::from_fn(|_| None);
         for (entry, payload) in parsed.entries {
@@ -3023,7 +3015,7 @@ mod tests {
             ((seed >> 32) & 0x0FFF) as u16
         };
 
-        for &(w, h) in &[(1usize, 1usize), (1, 5), (5, 1), (13, 7)] {
+        for &(w, h) in &[(1usize, 1usize), (1, 5), (5, 1), (13, 7), (32, 3), (49, 5)] {
             let n = w * h;
             let vals: Vec<u16> = (0..n).map(|_| next_u16()).collect();
             let bytes: Vec<u8> = vals.iter().map(|&v| (v & 0xFF) as u8).collect();

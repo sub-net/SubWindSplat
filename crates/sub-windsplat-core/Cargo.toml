@@ -13,7 +13,7 @@ categories = ["multimedia", "compression", "no-std"]
 
 [features]
 default = ["std", "zstd"]
-std = ["crc32fast/std"]
+std = ["crc32fast/std", "ruzstd?/std"]
 zstd = ["std", "dep:zstd-safe"]
 ruzstd = ["dep:ruzstd"]
 rayon = ["std", "dep:rayon"]

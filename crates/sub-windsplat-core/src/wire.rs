@@ -391,6 +391,15 @@ impl StreamSource for FileSource {
         self.len
     }
 
+    #[cfg(unix)]
+    fn read_exact_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<()> {
+        use std::os::unix::fs::FileExt;
+        self.file
+            .read_exact_at(dst, offset)
+            .map_err(|_| Error::Invalid("Corrupt packet"))
+    }
+
+    #[cfg(not(unix))]
     fn read_exact_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<()> {
         use std::io::{Read, Seek, SeekFrom};
         self.file

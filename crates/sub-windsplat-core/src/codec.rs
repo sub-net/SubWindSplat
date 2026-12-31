@@ -176,12 +176,25 @@ impl Default for ZstdCodec {
 }
 
 #[cfg(feature = "zstd")]
-impl FrameDecoder for ZstdCodec {
-    fn decompress_exact(&mut self, src: &[u8], dst: &mut [u8]) -> Result<()> {
+impl ZstdCodec {
+    #[cfg(feature = "rayon")]
+    pub(crate) fn decompress_vec(&mut self, src: &[u8], len: usize) -> Result<Vec<u8>> {
+        // zstd-safe initializes the Vec directly, avoiding a zero-fill of every plane.
+        let mut dst = Vec::with_capacity(len);
+        self.decompress_checked(src, &mut dst, len)?;
+        Ok(dst)
+    }
+
+    fn decompress_checked<B: zstd_safe::WriteBuf + ?Sized>(
+        &mut self,
+        src: &[u8],
+        dst: &mut B,
+        len: usize,
+    ) -> Result<()> {
         // Reject skippable frames, enforce RFC 8878 header validity and 64 MiB window parity.
         let (expected_size, window_size, _) = parse_zstd_frame_header(src)?;
         check(
-            expected_size == dst.len() as u64 && window_size <= MAX_ZSTD_WINDOW_SIZE,
+            expected_size == len as u64 && window_size <= MAX_ZSTD_WINDOW_SIZE,
             "Zstd frame size",
         )?;
         let content_size = zstd_safe::get_frame_content_size(src)
@@ -190,15 +203,22 @@ impl FrameDecoder for ZstdCodec {
         let compressed_size = zstd_safe::find_frame_compressed_size(src)
             .map_err(|_| Error::Invalid("Zstd frame size"))?;
         check(
-            content_size == dst.len() as u64 && compressed_size == src.len(),
+            content_size == len as u64 && compressed_size == src.len(),
             "Zstd frame size",
         )?;
         let written = self
             .dctx
             .decompress(dst, src)
             .map_err(|_| Error::Invalid("Invalid Zstd packet"))?;
-        check(written == dst.len(), "Invalid Zstd packet")?;
+        check(written == len, "Invalid Zstd packet")?;
         Ok(())
+    }
+}
+
+#[cfg(feature = "zstd")]
+impl FrameDecoder for ZstdCodec {
+    fn decompress_exact(&mut self, src: &[u8], dst: &mut [u8]) -> Result<()> {
+        self.decompress_checked(src, dst, dst.len())
     }
 
     fn frame_content_size(&self, src: &[u8]) -> Result<u64> {
@@ -275,6 +295,38 @@ impl Default for RuzstdDecoder {
     }
 }
 
+// A frame made entirely of stored blocks needs no history buffer or entropy
+// decoder. Restrict this path to ordinary, dictionary-free, checksum-free frames
+// after header validation. Any other framing falls back to the full decoder.
+#[cfg(feature = "ruzstd")]
+fn copy_stored_blocks(src: &[u8], dst: &mut [u8], window: u64) -> bool {
+    if src.len() <= dst.len() || src[4] & 0x1f != 0 {
+        return false;
+    }
+    let fcs = 1 << (src[4] >> 6);
+    let mut input = &src[5 + usize::from(src[4] & 0x20 == 0) + fcs..];
+    let mut output = dst;
+    while let Some((&[a, b, c], rest)) = input.split_first_chunk::<3>() {
+        let header = u32::from_le_bytes([a, b, c, 0]);
+        let len = (header >> 3) as usize;
+        if header & 6 != 0
+            || len > 131072
+            || len as u64 > window
+            || len > rest.len()
+            || len > output.len()
+        {
+            return false;
+        }
+        output[..len].copy_from_slice(&rest[..len]);
+        output = &mut output[len..];
+        input = &rest[len..];
+        if header & 1 != 0 {
+            return input.is_empty() && output.is_empty();
+        }
+    }
+    false
+}
+
 #[cfg(feature = "ruzstd")]
 impl FrameDecoder for RuzstdDecoder {
     fn decompress_exact(&mut self, src: &[u8], dst: &mut [u8]) -> Result<()> {
@@ -287,6 +339,9 @@ impl FrameDecoder for RuzstdDecoder {
             "Zstd frame size",
         )?;
 
+        if copy_stored_blocks(src, dst, window_size) {
+            return Ok(());
+        }
         self.decoder.set_max_window_size(MAX_ZSTD_WINDOW_SIZE);
 
         let mut input = src;
@@ -298,12 +353,14 @@ impl FrameDecoder for RuzstdDecoder {
             "Zstd frame size",
         )?;
 
+        // Drain incrementally once the history window fills. Smaller batches
+        // limit excess ring capacity and keep the output copy cache-local.
         let mut out_pos = 0usize;
         while !self.decoder.is_finished() {
             let prev_in = input.len();
             let prev_out = out_pos;
             self.decoder
-                .decode_blocks(&mut input, BlockDecodingStrategy::UptoBytes(1024 * 1024))
+                .decode_blocks(&mut input, BlockDecodingStrategy::UptoBytes(256 * 1024))
                 .map_err(|_| Error::Invalid("Invalid Zstd packet"))?;
             let n = self
                 .decoder
@@ -337,5 +394,33 @@ impl FrameDecoder for RuzstdDecoder {
 
     fn frame_content_size(&self, src: &[u8]) -> Result<u64> {
         parse_zstd_frame_content_size(src)
+    }
+}
+
+#[cfg(all(test, feature = "ruzstd"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_blocks_require_exact_input_output_and_checksum() {
+        // Single segment, two raw blocks of three and two bytes respectively.
+        let frame = [
+            0x28, 0xb5, 0x2f, 0xfd, 0x20, 5, 24, 0, 0, 11, 12, 13, 17, 0, 0, 14, 15,
+        ];
+        let mut dst = [0; 5];
+        let mut codec = RuzstdDecoder::new();
+        codec.decompress_exact(&frame, &mut dst).unwrap();
+        assert_eq!(dst, [11, 12, 13, 14, 15]);
+        for len in 0..frame.len() {
+            assert!(codec.decompress_exact(&frame[..len], &mut dst).is_err());
+        }
+        let mut extra = frame.to_vec();
+        extra.extend_from_slice(&[0; 4]);
+        assert!(codec.decompress_exact(&extra, &mut dst).is_err());
+        extra[4] |= 4;
+        assert!(codec.decompress_exact(&extra, &mut dst).is_err());
+        let mut short = frame;
+        short[5] = 6;
+        assert!(codec.decompress_exact(&short, &mut [0; 6]).is_err());
     }
 }

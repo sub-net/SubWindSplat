@@ -9,13 +9,14 @@ use crate::wire::{put_u32, read_u32, set_u32};
 fn word_trial<E: FrameEncoder>(
     input: &[u8],
     base: &[u8],
-    lanes: &[u8],
+    mut choice: Vec<u8>,
+    mut word_planes: Vec<u8>,
     z: &mut E,
     level: i32,
 ) -> Result<Vec<u8>> {
     let n = input.len() / 32;
-    let mut word_planes = vec![0u8; 4 * n];
-    let mut choice = lanes.to_vec();
+    word_planes.resize(4 * n, 0);
+    let mut values = vec![0u32; n];
     let mut modes = 0u32;
 
     for k in 0..6usize {
@@ -28,26 +29,35 @@ fn word_trial<E: FrameEncoder>(
         if j == n {
             continue;
         }
-        let mut best = z.price(&lanes[start..start + n * 4], 1)?;
+        let mut best = z.price(&choice[start..start + n * 4], 1)?;
         let mut selected = 0u32;
         let max_m = if base.is_empty() { 4u32 } else { 8u32 };
         for m in 1..max_m {
-            let mut last = [0u32; 3];
-            let mut at = k * 4;
-            for i in 0..n {
-                let mut v = read_u32(input, at);
-                if (m & 4) != 0 && at < base.len() {
-                    v = v.wrapping_sub(read_u32(base, at));
+            // The first three trials are successive differences of the input.
+            // Restart with the temporal residual for mode 4, then difference it
+            // in place for modes 5..7 instead of gathering the records again.
+            if m == 1 || m == 4 {
+                for (i, dst) in values.iter_mut().enumerate() {
+                    let at = i * 32 + k * 4;
+                    *dst = read_u32(input, at);
+                    if m == 4 && at < base.len() {
+                        *dst = dst.wrapping_sub(read_u32(base, at));
+                    }
                 }
-                for slot in last.iter_mut().take((m & 3) as usize) {
-                    let x = v;
-                    v = v.wrapping_sub(*slot);
-                    *slot = x;
+            }
+            if m != 4 {
+                let mut last = 0;
+                for v in &mut values {
+                    let cur = *v;
+                    *v = cur.wrapping_sub(last);
+                    last = cur;
                 }
-                for l in 0..4usize {
-                    word_planes[i + l * n] = (v >> (8 * l)) as u8;
-                }
-                at += 32;
+            }
+            let (a, rest) = word_planes.split_at_mut(n);
+            let (b, rest) = rest.split_at_mut(n);
+            let (c, d) = rest.split_at_mut(n);
+            for (i, &v) in values.iter().enumerate() {
+                [a[i], b[i], c[i], d[i]] = v.to_le_bytes();
             }
             let price = z.price(&word_planes, 1)?;
             if price < best {
@@ -89,31 +99,34 @@ pub fn encode_ordered<E: FrameEncoder>(
         "Invalid ordered base",
     )?;
     let n = input.len() / w;
-    let mut a = vec![0u8; n];
-    let mut b = vec![0u8; n];
-    let mut c = vec![0u8; n];
-    let mut d = vec![0u8; n];
-    let mut buf = vec![0u8; 8 + input.len()];
+    // Keyframes never price temporal candidates. Share a single workspace
+    // across lanes and only allocate the extra two planes for delta trials.
+    let mut scratch = vec![0u8; n * if base.is_empty() { 2 } else { 4 }];
+    let (a, rest) = scratch.split_at_mut(n);
+    let (b, rest) = rest.split_at_mut(n);
+    let (c, d) = rest.split_at_mut(rest.len() / 2);
+    let try_words = w == 32 && n >= 32 && level >= 3;
+    let mut buf = Vec::with_capacity(8 + input.len() + 4 * usize::from(try_words));
+    buf.resize(8 + input.len(), 0);
     let mut predict = 0u32;
     let mut temporal = 0u32;
 
     for l in 0..w {
         let mut last = 0u8;
-        let mut prev = 0u8;
-        let mut j = l;
-        for i in 0..n {
-            let cur = input[j];
+        for (i, record) in input.chunks_exact(w).enumerate() {
+            let cur = record[l];
             a[i] = cur;
             b[i] = cur.wrapping_sub(last);
             last = cur;
-            let base_byte = if j < base.len() { base[j] } else { 0 };
-            let diff_t = cur.wrapping_sub(base_byte);
-            c[i] = diff_t;
-            d[i] = diff_t.wrapping_sub(prev);
-            prev = diff_t;
-            j += w;
         }
-        let candidates: [&[u8]; 4] = [&a, &b, &c, &d];
+        let mut prev = 0u8;
+        for (i, (ct, dt)) in c.iter_mut().zip(d.iter_mut()).enumerate() {
+            let diff = a[i].wrapping_sub(base.get(i * w + l).copied().unwrap_or(0));
+            *ct = diff;
+            *dt = diff.wrapping_sub(prev);
+            prev = diff;
+        }
+        let candidates: [&[u8]; 4] = [a, b, c, d];
         let mut best = 0usize;
         let mut cost = n + 1000;
         let limit = if base.is_empty() { 2 } else { 4 };
@@ -139,8 +152,8 @@ pub fn encode_ordered<E: FrameEncoder>(
     } else {
         z.compress(&buf, level)?
     };
-    if w == 32 && n >= 32 && level >= 3 {
-        let alt = word_trial(input, base, &buf, z, level)?;
+    if try_words {
+        let alt = word_trial(input, base, buf, scratch, z, level)?;
         if !alt.is_empty() && (plain.is_empty() || alt.len() < plain.len()) {
             return Ok(alt);
         }
@@ -355,7 +368,7 @@ mod simd_x86 {
     #[cfg(any(feature = "std", target_feature = "avx2"))]
     #[target_feature(enable = "avx2")]
     #[allow(clippy::too_many_arguments)]
-    pub unsafe fn decode_blocks_avx2(
+    pub unsafe fn decode_blocks_avx2<const PLAIN_LO: bool, const PLAIN_HI: bool>(
         planes: &[u8],
         base: &[u8],
         out: &mut [u8],
@@ -371,6 +384,11 @@ mod simd_x86 {
         start: usize,
         stop: usize,
     ) -> usize {
+        // A temporal-only word (mode 4) needs the 32-bit base add after the
+        // transpose, but no running sum. Keep its word_base_mask intact.
+        let lanes = (if PLAIN_LO { 0 } else { 0xffff }) | (if PLAIN_HI { 0 } else { 0xffff_0000 });
+        let predict = predict & lanes;
+        let modes = modes & lanes;
         let p_ptr = planes.as_ptr();
         let o_ptr = out.as_mut_ptr();
         let b_ptr = base.as_ptr();
@@ -1311,50 +1329,43 @@ fn decode_byte_range(
             any(feature = "std", target_feature = "avx2", target_feature = "sse2")
         ))]
         {
-            #[cfg(target_feature = "avx2")]
-            if stop - i >= 32 {
-                // SAFETY: `planes.len() >= w * n`, `out.len() >= stop * w`, and when `has_base`
-                // is true `base.len() >= stop * w`; AVX2 is enabled at compile time.
-                i = unsafe {
-                    simd_x86::decode_blocks_avx2(
-                        planes,
-                        base,
-                        out,
-                        w,
-                        n,
-                        predict,
-                        temporal_eff,
-                        modes,
-                        word_base_mask,
-                        has_base,
-                        carry,
-                        word_last,
-                        i,
-                        stop,
-                    )
-                };
-            }
-            #[cfg(all(feature = "std", not(target_feature = "avx2")))]
-            if stop - i >= 32 && std::is_x86_feature_detected!("avx2") {
-                // SAFETY: Runtime check confirmed AVX2; slice bounds validated by caller.
-                i = unsafe {
-                    simd_x86::decode_blocks_avx2(
-                        planes,
-                        base,
-                        out,
-                        w,
-                        n,
-                        predict,
-                        temporal_eff,
-                        modes,
-                        word_base_mask,
-                        has_base,
-                        carry,
-                        word_last,
-                        i,
-                        stop,
-                    )
-                };
+            #[cfg(any(feature = "std", target_feature = "avx2"))]
+            {
+                #[cfg(feature = "std")]
+                let avx2 = std::is_x86_feature_detected!("avx2");
+                #[cfg(not(feature = "std"))]
+                let avx2 = true;
+                if stop - i >= 32 && avx2 {
+                    // Specialize each 16-plane half independently. Only the low
+                    // two bits of each mode specify prefix-sum order.
+                    let sums = predict | (modes & 0x0033_3333);
+                    let decode = match (sums as u16 == 0, sums >> 16 == 0) {
+                        (true, true) => simd_x86::decode_blocks_avx2::<true, true>,
+                        (true, false) => simd_x86::decode_blocks_avx2::<true, false>,
+                        (false, true) => simd_x86::decode_blocks_avx2::<false, true>,
+                        (false, false) => simd_x86::decode_blocks_avx2::<false, false>,
+                    };
+                    // SAFETY: AVX2 detected or guaranteed by target. The caller validated
+                    // n records in planes and stop records in out and (when used) base.
+                    i = unsafe {
+                        decode(
+                            planes,
+                            base,
+                            out,
+                            w,
+                            n,
+                            predict,
+                            temporal_eff,
+                            modes,
+                            word_base_mask,
+                            has_base,
+                            carry,
+                            word_last,
+                            i,
+                            stop,
+                        )
+                    };
+                }
             }
             #[cfg(target_feature = "sse2")]
             if stop - i >= 16 {
@@ -1580,4 +1591,79 @@ pub fn undo_ordered(data: &[u8], base: &[u8], out: &mut Vec<u8>, w: usize) -> Re
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporal_word_add_carries_across_bytes_in_plain_and_predicted_halves() {
+        let n = 67;
+        let base = vec![0xff; 32 * n];
+        for predict in [0, 1 << 12, 1 << 28, (1 << 12) | (1 << 28)] {
+            let mut src = vec![0u8; 8];
+            set_u32(&mut src, 0, predict);
+            set_u32(&mut src, 4, 0x000f_000f);
+            src.extend((0..32 * n).map(|i| (i * 41 + 95) as u8));
+            put_u32(&mut src, 0x0004_0004);
+            let mut expected = vec![0; 32 * n];
+            decode_scalar_range(
+                &src[8..],
+                &base,
+                &mut expected,
+                32,
+                n,
+                predict,
+                0,
+                0x0004_0004,
+                0x000f_000f,
+                &mut [0; 32],
+                &mut [[0; 3]; 6],
+                0,
+                n,
+            );
+            let mut out = Vec::new();
+            undo_ordered(&src, &base, &mut out, 32).unwrap();
+            assert_eq!(out, expected);
+        }
+    }
+
+    #[test]
+    fn plain_transpose_matches_scalar_with_temporal_masks_and_partial_base() {
+        for w in [16, 32] {
+            for n in [31, 32, 33, 65, 129] {
+                let mut src = vec![0u8; 8];
+                src.extend((0..n * w).map(|i| (i * 37 + i / 11) as u8));
+                for base_len in [0, 32 * w + 4, n * w] {
+                    let base: Vec<u8> = (0..base_len).map(|i| (i * 59 + 23) as u8).collect();
+                    let temporal = if base.is_empty() {
+                        0
+                    } else {
+                        0x5aa5_8253 >> (32 - w)
+                    };
+                    set_u32(&mut src, 4, temporal);
+                    let mut expected = vec![0; n * w];
+                    decode_scalar_range(
+                        &src[8..],
+                        &base,
+                        &mut expected,
+                        w,
+                        n,
+                        0,
+                        temporal,
+                        0,
+                        0,
+                        &mut [0; 32],
+                        &mut [[0; 3]; 6],
+                        0,
+                        n,
+                    );
+                    let mut out = Vec::new();
+                    undo_ordered(&src, &base, &mut out, w).unwrap();
+                    assert_eq!(out, expected);
+                }
+            }
+        }
+    }
 }

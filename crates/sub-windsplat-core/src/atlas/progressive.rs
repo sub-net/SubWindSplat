@@ -370,23 +370,13 @@ fn partition_progressive_layers(
     boundary_reps.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     others.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
-    // Build global priority stream: all exterior boundary representatives FIRST, followed by
-    // remaining kept splats ranked by weighted importance.
-    let mut ordered_pool: Vec<usize> = Vec::with_capacity(total_kept);
-    for &(_, idx) in &boundary_reps {
-        ordered_pool.push(idx);
-    }
-    for &(_, idx) in &others {
-        ordered_pool.push(idx);
-    }
-
+    // Consume boundary representatives first, without a second full index buffer.
     let layer0_boundary_retained = boundary_reps.len().min(budgets[0]) as u32;
-    let mut layers = Vec::with_capacity(layer_count);
-    let mut cursor = 0usize;
-    for &b in &budgets {
-        layers.push(ordered_pool[cursor..cursor + b].to_vec());
-        cursor += b;
-    }
+    let mut priority = boundary_reps.into_iter().chain(others).map(|(_, idx)| idx);
+    let layers = budgets
+        .into_iter()
+        .map(|b| priority.by_ref().take(b).collect())
+        .collect();
 
     Ok(PartitionedLayers {
         layers,

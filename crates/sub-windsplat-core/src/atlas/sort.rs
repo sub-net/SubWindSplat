@@ -186,12 +186,28 @@ fn pack_spherical_key(
     } else {
         (0.0, 0.0)
     };
-    let r_14 = ((r * inv_max_r + 0.5).clamp(0.0, 16383.0) as u64) & 0x3fff;
-    let theta_14 = (((neg_cos_theta * 0.5 + 0.5) * 16383.0) + 0.5) as u64 & 0x3fff;
-    let phi_14 = (diamond_angle_unit(dy, dx) * 16383.0 + 0.5) as u64 & 0x3fff;
+    let r_14 = ((r * inv_max_r + 0.5).clamp(0.0, 16383.0) as u16) as u64;
+    let theta_14 = (((neg_cos_theta * 0.5 + 0.5) * 16383.0) + 0.5) as u16 as u64;
+    let phi_14 = (diamond_angle_unit(dy, dx) * 16383.0 + 0.5) as u16 as u64;
     SortKey {
         spatial: (r_14 << 50) | (theta_14 << 36) | (phi_14 << 22),
         orig_idx,
+    }
+}
+
+// Within a latitude band only azimuth and the original index matter. Use the
+// existing radix workspace, then resolve equal azimuths in canonical index order.
+fn sort_bands(shell: &mut [SortKey], scratch: &mut [SortKey], w: usize) {
+    for band in shell.chunks_mut(w) {
+        for k in band.iter_mut() {
+            k.spatial <<= 28;
+        }
+        radix_sort_top14_with_scratch(band, scratch);
+        for run in band.chunk_by_mut(|a, b| a.spatial == b.spatial) {
+            if run.len() > 1 {
+                run.sort_unstable_by_key(|k| k.orig_idx);
+            }
+        }
     }
 }
 
@@ -221,9 +237,7 @@ fn sort_packed_keys(mut keys: Vec<SortKey>, width: u32, height: u32) -> AtlasLay
             }
             radix_sort_top14_with_scratch(shell, tmp);
             canonicalize_boundary_ties(shell, w);
-            for band in shell.chunks_mut(w) {
-                band.sort_unstable_by_key(|k| ((k.spatial >> 22) & 0x3fff, k.orig_idx));
-            }
+            sort_bands(shell, tmp, w);
         };
 
         #[cfg(feature = "rayon")]
@@ -255,9 +269,7 @@ fn sort_packed_keys(mut keys: Vec<SortKey>, width: u32, height: u32) -> AtlasLay
         }
         radix_sort_top14_with_scratch(&mut keys, &mut scratch);
         canonicalize_boundary_ties(&mut keys, w);
-        for band in keys.chunks_mut(w) {
-            band.sort_unstable_by_key(|k| ((k.spatial >> 22) & 0x3fff, k.orig_idx));
-        }
+        sort_bands(&mut keys, &mut scratch, w);
     }
 
     let order = keys.into_iter().map(|k| k.orig_idx).collect();

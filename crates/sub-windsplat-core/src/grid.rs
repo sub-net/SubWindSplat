@@ -172,15 +172,8 @@ impl Grid {
             return self.grid * 4 + y * self.width + x;
         }
         let m = (x & 1) + 2 * (y & 1) + 2 * (x & 2) + 4 * (y & 2) + 4 * (x & 4) + 8 * (y & 4);
-        let power = if (g.x & 8) != 0 {
-            0
-        } else if (g.x & 16) != 0 {
-            1
-        } else if (g.x & 32) != 0 {
-            2
-        } else {
-            3
-        };
+        // The first set bit of x[3..6], with a sentinel for the coarsest level.
+        let power = ((g.x >> 3) | 8).trailing_zeros();
         ((y / 8 * (self.width / 8) + x / 8) * 64 + m) * 4 + power
     }
 

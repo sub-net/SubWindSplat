@@ -2443,6 +2443,9 @@ mod atlas_cli {
             gpu_pack_samples.push(t.elapsed().as_secs_f64() * 1000.0);
         }
         let gpu_pack_ms = median_ms(&mut gpu_pack_samples);
+        // The reference checks are complete. Release duplicate clouds and planes
+        // before benchmarking the independent rANS and progressive codecs.
+        drop((decoded_ruzstd, raw_native, raw_ruzstd, decoded_planes));
 
         // Measure pure-Rust `#![no_std]` rANS plane-codec comparison on identical asset/options.
         let mut rans_enc_samples = Vec::with_capacity(iters);
