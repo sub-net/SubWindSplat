@@ -18,7 +18,10 @@ struct HeadlessContext {
 static HEADLESS_CTX: OnceLock<Option<HeadlessContext>> = OnceLock::new();
 static GPU_LOCK: Mutex<()> = Mutex::new(());
 
-fn request_device_from(adapter: &wgpu::Adapter, label: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
+fn request_device_from(
+    adapter: &wgpu::Adapter,
+    label: &str,
+) -> Option<(wgpu::Device, wgpu::Queue)> {
     pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
             label: Some(label),
@@ -282,9 +285,15 @@ fn gpu_wsp6_bit_exact_parity_against_cpu_decoder() {
         }
 
         assert!(saw_delta, "expected at least one delta frame");
-        assert!(saw_patches, "expected at least one frame with tie-break patches");
+        assert!(
+            saw_patches,
+            "expected at least one frame with tie-break patches"
+        );
         assert!(saw_ink, "expected base + ink split");
-        assert!(saw_reference, "expected temporal reference != 0 slope resets");
+        assert!(
+            saw_reference,
+            "expected temporal reference != 0 slope resets"
+        );
         assert!(saw_link, "expected base->ink link != 0 resets");
     }
 }
@@ -381,7 +390,8 @@ fn gpu_handles_empty_single_duplicate_patches_and_multilevel_scan() {
     let mut prev_surf = 0u32;
     let mut prev_xy = 0u32;
     for i in 0..n {
-        let xy = (((i as u32 % 512) * 16 + 8) & 0xffff) | ((((i as u32 / 512) * 16 + 8) & 0xffff) << 16);
+        let xy =
+            (((i as u32 % 512) * 16 + 8) & 0xffff) | ((((i as u32 / 512) * 16 + 8) & 0xffff) << 16);
         let dz = ((i * 13) & 0x3f) as u16;
         let dx_raw = ((i % 5) as u8).wrapping_sub(2);
         let dy_raw = ((i % 3) as u8).wrapping_sub(1);
@@ -456,9 +466,16 @@ fn gpu_handles_empty_single_duplicate_patches_and_multilevel_scan() {
             b,
             a: (s.link >> 24) as u8,
         }
-        .write_le_bytes((&mut cpu_big[out_pos * 16..out_pos * 16 + 16]).try_into().unwrap());
+        .write_le_bytes(
+            (&mut cpu_big[out_pos * 16..out_pos * 16 + 16])
+                .try_into()
+                .unwrap(),
+        );
     }
-    assert_eq!(gpu_big, cpu_big, "135k-site multi-level GPU scan/sort mismatch");
+    assert_eq!(
+        gpu_big, cpu_big,
+        "135k-site multi-level GPU scan/sort mismatch"
+    );
 }
 
 #[test]
@@ -576,7 +593,10 @@ fn gpu_ring_overlapped_2_and_3_slots_with_keyframe_anchor_transitions() {
                     );
                 }
 
-                assert!(key_count >= 3, "expected >= 3 keyframes to exercise anchor wrap");
+                assert!(
+                    key_count >= 3,
+                    "expected >= 3 keyframes to exercise anchor wrap"
+                );
                 assert!(delta_count >= 6, "expected >= 6 delta frames");
             }
         }
@@ -745,13 +765,13 @@ fn gpu_ring_rejects_stale_non_readback_foreign_handles_and_clamps_capacity() {
     let handle_a = ring2
         .submit_slot_for_readback(&device, &queue, &key_a_ref)
         .unwrap();
-    let tok_a = handle_a.anchor_token().expect("keyframe must yield anchor token");
+    let tok_a = handle_a
+        .anchor_token()
+        .expect("keyframe must yield anchor token");
     let handle_b = ring2
         .submit_slot_for_readback(&device, &queue, &key_b_ref)
         .unwrap();
-    let _handle_c = ring2
-        .submit_slot(&device, &queue, &key_a_ref)
-        .unwrap(); // reuses slot 0 WITHOUT readback AND overwrites anchor slot 0!
+    let _handle_c = ring2.submit_slot(&device, &queue, &key_a_ref).unwrap(); // reuses slot 0 WITHOUT readback AND overwrites anchor slot 0!
 
     // `handle_a` is now stale (slot 0 reused) -> readback, output_buffer_for, wait_slot all Err!
     assert!(ring2.readback_slot(&device, &handle_a).is_err());

@@ -52,9 +52,8 @@ fn refill4(src: &[u8], pos: &mut usize, s0: &mut u32, s1: &mut u32, s2: &mut u32
     let p = *pos;
     debug_assert!(p >= 8 && p <= src.len());
     // SAFETY: Callers validate `p >= at >= 8` and `p <= src.len()` before every call.
-    let word = u64::from_le(unsafe {
-        core::ptr::read_unaligned(src.as_ptr().add(p - 8).cast::<u64>())
-    });
+    let word =
+        u64::from_le(unsafe { core::ptr::read_unaligned(src.as_ptr().add(p - 8).cast::<u64>()) });
     let r0 = *s0 < paint::LOWER;
     let r1 = *s1 < paint::LOWER;
     let r2 = *s2 < paint::LOWER;
@@ -541,21 +540,12 @@ pub mod context {
     }
 
     #[inline(always)]
-    fn detail<const LANE: usize>(
-        b: &[u8],
-        i: usize,
-        n: usize,
-        split: usize,
-        prior: u8,
-    ) -> usize {
+    fn detail<const LANE: usize>(b: &[u8], i: usize, n: usize, split: usize, prior: u8) -> usize {
         let k = level(b, i, split);
         let value = model::<LANE>(b, i, n, split);
         match LANE {
             3 => 4 * k + 2 * usize::from(b[4 * n + i] == 254) + usize::from(prior != 0),
-            5 => {
-                20 + 2 * k
-                    + usize::from(i > 0 && level(b, i - 1, split) == k && b[i] <= 3)
-            }
+            5 => 20 + 2 * k + usize::from(i > 0 && level(b, i - 1, split) == k && b[i] <= 3),
             7 => 30 + 2 * (value - 10) + usize::from(prior != 0),
             8 => 38 + 2 * (value - 14) + usize::from(prior != 0),
             9 => 46 + 2 * (value - 18) + usize::from(prior != 0),
@@ -928,12 +918,7 @@ pub mod context {
     }
 
     /// Build flat `[u32; active_models * 4096]` LUT for stride-1 lanes (`!DETAIL` or `DETAIL L5`).
-    fn build_stride1_flat(
-        src: &[u8],
-        base_model: usize,
-        active_models: usize,
-        table: &mut [u32],
-    ) {
+    fn build_stride1_flat(src: &[u8], base_model: usize, active_models: usize, table: &mut [u32]) {
         for lm in 0..active_models {
             let hdr = &src[(base_model + lm) * 512..];
             let dst = &mut table[lm * TOTAL as usize..(lm + 1) * TOTAL as usize];
@@ -1794,8 +1779,7 @@ pub mod batch {
                 let x = &mut self.state[lane];
                 let r = *x & (TOTAL - 1);
                 let yes = r < w;
-                *x = (*x >> BITS) * (if yes { w } else { TOTAL - w }) + r
-                    - if yes { 0 } else { w };
+                *x = (*x >> BITS) * (if yes { w } else { TOTAL - w }) + r - if yes { 0 } else { w };
                 yes
             };
             if lane == 7 {

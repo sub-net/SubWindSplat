@@ -418,7 +418,8 @@ impl<'a> Walker<'a> {
             // and `i < n` was checked above.
             unsafe {
                 *raw.get_unchecked_mut(i) = val as u8;
-                *direct.get_unchecked_mut(i) = (x * 16 + extent * 8) | ((y * 16 + extent * 8) << 16);
+                *direct.get_unchecked_mut(i) =
+                    (x * 16 + extent * 8) | ((y * 16 + extent * 8) << 16);
             }
             return Ok(());
         }
@@ -502,7 +503,11 @@ impl<'a> Walker<'a> {
                 let branch = coder.bit(192 + model + if full { 192 } else { 0 }, state >= 2)?;
                 let partial = branch && !full && coder.bit(576 + model, state == 3)?;
                 state = if branch {
-                    if partial { 3 } else { 2 }
+                    if partial {
+                        3
+                    } else {
+                        2
+                    }
                 } else {
                     1
                 };
@@ -587,7 +592,8 @@ impl<'a> Walker<'a> {
                         u32::from(value)
                     }
                 };
-                let used = sum(x, y) + sum(x + half, y) + sum(x, y + half) + sum(x + half, y + half);
+                let used =
+                    sum(x, y) + sum(x + half, y) + sum(x, y + half) + sum(x + half, y + half);
                 check(used != 0 && used < area(K), "Invalid partial branch")?;
                 self.map.tree[idx] = used as u8;
             }
@@ -601,7 +607,10 @@ impl<'a> Walker<'a> {
         loop {
             check(self.i < self.split, "Excess tree leaf")?;
             if C::READ {
-                let val = start.wrapping_sub(self.cursor).wrapping_mul(4).wrapping_add(K);
+                let val = start
+                    .wrapping_sub(self.cursor)
+                    .wrapping_mul(4)
+                    .wrapping_add(K);
                 self.address(val, x, y, 1u32 << K)?;
             } else {
                 let input = self
@@ -633,15 +642,18 @@ impl<'a> Walker<'a> {
         Ok(())
     }
 
-    fn base_layer_inner<const HAS_PAST: bool, C: TreeCoder>(&mut self, coder: &mut C) -> Result<()> {
+    fn base_layer_inner<const HAS_PAST: bool, C: TreeCoder>(
+        &mut self,
+        coder: &mut C,
+    ) -> Result<()> {
         let mut start = 0u32;
         let mut y = 0u32;
         while y < self.g.height {
             let mut x = 0u32;
             while x < self.g.width {
                 if HAS_PAST {
-                    let tile = ((y / self.field.span) * self.field.cols + x / self.field.span)
-                        as usize;
+                    let tile =
+                        ((y / self.field.span) * self.field.cols + x / self.field.span) as usize;
                     self.vec = if self.field.data[tile + 2 * self.field.count] != 0 {
                         self.field.get(tile)
                     } else {
@@ -744,8 +756,8 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 if HAS_PAST {
-                    let t = ((y / self.field.span) * self.field.cols + x / self.field.span)
-                        as usize;
+                    let t =
+                        ((y / self.field.span) * self.field.cols + x / self.field.span) as usize;
                     self.vec = if self.field.data[t + 2 * self.field.count] != 0 {
                         self.field.get(t)
                     } else {

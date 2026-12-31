@@ -171,12 +171,7 @@ impl Grid {
         if g.major == 12 {
             return self.grid * 4 + y * self.width + x;
         }
-        let m = (x & 1)
-            + 2 * (y & 1)
-            + 2 * (x & 2)
-            + 4 * (y & 2)
-            + 4 * (x & 4)
-            + 8 * (y & 4);
+        let m = (x & 1) + 2 * (y & 1) + 2 * (x & 2) + 4 * (y & 2) + 4 * (x & 4) + 8 * (y & 4);
         let power = if (g.x & 8) != 0 {
             0
         } else if (g.x & 16) != 0 {

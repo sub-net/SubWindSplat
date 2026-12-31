@@ -150,9 +150,8 @@ fn verify_landmarks_unpacked(
 
         // Verify principal axis direction (first column of R = R * e_x) matches within tolerance.
         let r_exp = quaternion_to_rotation_matrix(expected.rot);
-        let axis_dot = r_hat[0][0] * r_exp[0][0]
-            + r_hat[1][0] * r_exp[1][0]
-            + r_hat[2][0] * r_exp[2][0];
+        let axis_dot =
+            r_hat[0][0] * r_exp[0][0] + r_hat[1][0] * r_exp[1][0] + r_hat[2][0] * r_exp[2][0];
         assert!(
             axis_dot >= 0.995,
             "landmark {idx} principal X-axis alignment dot {axis_dot} below 0.995"
@@ -279,7 +278,10 @@ fn verify_render_gaussians_match_cpu(
                 "splat {i} exp(scale[{axis}]) err {s_err} > {s_tol}"
             );
             let sh_err = (g.sh_dc_pad[axis] - cpu.sh_dc[axis]).abs();
-            assert!(sh_err <= 1e-4, "splat {i} sh_dc[{axis}] err {sh_err} > 1e-4");
+            assert!(
+                sh_err <= 1e-4,
+                "splat {i} sh_dc[{axis}] err {sh_err} > 1e-4"
+            );
         }
         assert_eq!(g.sh_dc_pad[3], 0.0);
 
@@ -322,14 +324,38 @@ fn gpu_atlas_unpredict_and_dequant_bit_exact_parity_across_all_predictors() {
     // predictor, across Zstd & rANS, full & compact rot, 12/14/16-bit pos, and both
     // W % 4 == 0 wavefront and non-multiple-of-4 counts.
     let cases: &[(usize, u8, bool, PlaneCodec, Option<AtlasPredictor>)] = &[
-        (1103, 16, false, PlaneCodec::Zstd, Some(AtlasPredictor::Med2d)),
-        (1024, 16, false, PlaneCodec::Zstd, Some(AtlasPredictor::Paeth2d)),
-        (777, 16, true, PlaneCodec::Rans, Some(AtlasPredictor::LeftDelta)),
+        (
+            1103,
+            16,
+            false,
+            PlaneCodec::Zstd,
+            Some(AtlasPredictor::Med2d),
+        ),
+        (
+            1024,
+            16,
+            false,
+            PlaneCodec::Zstd,
+            Some(AtlasPredictor::Paeth2d),
+        ),
+        (
+            777,
+            16,
+            true,
+            PlaneCodec::Rans,
+            Some(AtlasPredictor::LeftDelta),
+        ),
         (515, 14, true, PlaneCodec::Rans, Some(AtlasPredictor::Raw)),
         (603, 16, false, PlaneCodec::Zstd, None),
         (5, 12, false, PlaneCodec::Raw, Some(AtlasPredictor::Paeth2d)),
         (3, 16, true, PlaneCodec::Zstd, Some(AtlasPredictor::Med2d)),
-        (1, 16, false, PlaneCodec::Raw, Some(AtlasPredictor::LeftDelta)),
+        (
+            1,
+            16,
+            false,
+            PlaneCodec::Raw,
+            Some(AtlasPredictor::LeftDelta),
+        ),
     ];
 
     let mut settled_gen: Option<u64> = None;
@@ -554,8 +580,7 @@ fn gpu_atlas_depth_sorter_matches_cpu_back_to_front_and_front_to_back() {
 
         // Also test an oblique 3D camera direction (hardware FMA in WGSL `dot()` may break
         // 1-ULP ties differently from scalar CPU add/mul, so verify exact permutation + monotonic depth).
-        let oblique =
-            SortCameraParams::front_to_back([0.5, -0.25, 1.0], [0.3, -0.4, 0.866_025_4]);
+        let oblique = SortCameraParams::front_to_back([0.5, -0.25, 1.0], [0.3, -0.4, 0.866_025_4]);
         let gpu_oblique = sorter
             .sort_to_vec(&device, &queue, &render_buf, count as u32, &oblique)
             .unwrap();
@@ -700,7 +725,11 @@ fn gpu_atlas_encoder_preserves_silhouette_and_orientation() {
         .encode_gaussians_no_zstd(&device, &queue, &splats, &opts_rans)
         .unwrap();
     let planes_rans = decode_atlas_planes(&wsa1_rans).unwrap();
-    verify_landmarks_unpacked(&planes_rans.header, &planes_rans.pack_gpu_splats(), &landmarks);
+    verify_landmarks_unpacked(
+        &planes_rans.header,
+        &planes_rans.pack_gpu_splats(),
+        &landmarks,
+    );
 }
 
 #[test]
@@ -959,7 +988,13 @@ fn gpu_progressive_three_layer_append_and_depth_sort_e2e() {
             }
 
             let gpu_sorted = sorter
-                .sort_to_vec(&device, &queue, reconstructor.render_buffer(), dst_offset, &cam)
+                .sort_to_vec(
+                    &device,
+                    &queue,
+                    reconstructor.render_buffer(),
+                    dst_offset,
+                    &cam,
+                )
                 .unwrap();
             let cpu_sorted = cpu_depth_sort(&gpu_accum, &cam);
             assert_eq!(

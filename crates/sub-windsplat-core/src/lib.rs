@@ -35,9 +35,9 @@ pub use decoder::Decoder;
 pub use encoder::parallel;
 #[cfg(feature = "std")]
 pub use encoder::WriteSeekSink;
-pub use encoder::{accelerate_with, encode_with, track_with, tree_with, StreamSink};
 #[cfg(feature = "zstd")]
 pub use encoder::{accelerate, encode, track, tree};
+pub use encoder::{accelerate_with, encode_with, track_with, tree_with, StreamSink};
 pub use error::{Error, Result};
 pub use grid::{Grid, Point, Pose, Site};
 #[cfg(feature = "std")]

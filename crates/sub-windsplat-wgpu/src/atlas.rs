@@ -156,12 +156,7 @@ fn build_dequant_params(
             step(header.pos_min_m[2], header.pos_max_m[2], 65_535.0),
             0.0,
         ],
-        attr_min: [
-            header.scale_log_min,
-            header.sh_min,
-            header.opacity_min,
-            0.0,
-        ],
+        attr_min: [header.scale_log_min, header.sh_min, header.opacity_min, 0.0],
         attr_step: [
             step(header.scale_log_min, header.scale_log_max, 255.0),
             step(header.sh_min, header.sh_max, 255.0),
@@ -179,9 +174,7 @@ fn expected_gpu_plane_words(header: &AtlasHeader) -> Result<(usize, u32), WgpuEr
         ));
     }
     if !(12..=16).contains(&header.pos_bits) {
-        return Err(WgpuError::InvalidInput(
-            "atlas pos_bits must be in 12..=16",
-        ));
+        return Err(WgpuError::InvalidInput("atlas pos_bits must be in 12..=16"));
     }
     let plane_count: usize = if header.compact_rot() { 16 } else { 17 };
     let stride = header.splat_count.div_ceil(4);
@@ -199,9 +192,7 @@ fn expected_raw_gpu_plane_words(header: &AtlasHeader) -> Result<(usize, u32, usi
         ));
     }
     if !(12..=16).contains(&header.pos_bits) {
-        return Err(WgpuError::InvalidInput(
-            "atlas pos_bits must be in 12..=16",
-        ));
+        return Err(WgpuError::InvalidInput("atlas pos_bits must be in 12..=16"));
     }
     let pixels_u64 = u64::from(header.atlas_width)
         .checked_mul(u64::from(header.atlas_height))
@@ -616,7 +607,9 @@ impl AtlasReconstructor {
             device,
             "subwsp-atlas-render",
             clamped_buf_bytes(output_cap_splats, size_of::<RenderGaussian>()),
-            wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
+            wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::VERTEX,
         );
 
         let unpredict_bg = build_three_buf_bg(
@@ -1298,12 +1291,12 @@ impl AtlasReconstructor {
 
         // If `render_buf` must grow while earlier layers exist, preserve `[0..dst_offset]` on GPU.
         let prev_render_count = self.render_count;
-        let preserved_old_render = if (total_needed as usize) > self.output_cap_splats && dst_offset > 0
-        {
-            Some(self.render_buf.clone())
-        } else {
-            None
-        };
+        let preserved_old_render =
+            if (total_needed as usize) > self.output_cap_splats && dst_offset > 0 {
+                Some(self.render_buf.clone())
+            } else {
+                None
+            };
         self.ensure_capacity(device, total_needed as usize, expected_words)?;
         self.last_count = count;
 
@@ -1355,7 +1348,8 @@ impl AtlasReconstructor {
         });
 
         if let Some(old_buf) = preserved_old_render {
-            let preserve_bytes = checked_buf_bytes(dst_offset as usize, size_of::<RenderGaussian>())?;
+            let preserve_bytes =
+                checked_buf_bytes(dst_offset as usize, size_of::<RenderGaussian>())?;
             encoder.copy_buffer_to_buffer(&old_buf, 0, &self.render_buf, 0, preserve_bytes);
         }
 
@@ -1686,7 +1680,11 @@ mod tests {
     fn dummy_header(splat_count: u32, pos_bits: u8, compact_rot: bool) -> AtlasHeader {
         AtlasHeader {
             version: 1,
-            flags: if compact_rot { FLAG_COMPACT_ROT_8BIT } else { 0 },
+            flags: if compact_rot {
+                FLAG_COMPACT_ROT_8BIT
+            } else {
+                0
+            },
             pos_bits,
             splat_count,
             atlas_width: 16,
@@ -1706,18 +1704,7 @@ mod tests {
     #[test]
     fn dispatch_grid_covers_small_and_large_counts_within_webgpu_limits() {
         for count in [
-            1u32,
-            2,
-            3,
-            4,
-            5,
-            255,
-            256,
-            257,
-            100_000,
-            16_776_960,
-            67_107_840,
-            67_107_841,
+            1u32, 2, 3, 4, 5, 255, 256, 257, 100_000, 16_776_960, 67_107_840, 67_107_841,
             80_000_000,
         ] {
             let word_count = count.div_ceil(4);

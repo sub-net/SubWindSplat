@@ -640,10 +640,7 @@ impl ProgressiveStreamDecoder {
                 check(prefix[0..4] == PROGRESSIVE_MAGIC, "Invalid WSAP magic")?;
             }
             if prefix_fill >= 6 {
-                check(
-                    prefix[4] == PROGRESSIVE_VERSION,
-                    "Unsupported WSAP version",
-                )?;
+                check(prefix[4] == PROGRESSIVE_VERSION, "Unsupported WSAP version")?;
                 let lc = prefix[5];
                 check(
                     lc >= 1 && usize::from(lc) <= MAX_PROGRESSIVE_LAYERS,

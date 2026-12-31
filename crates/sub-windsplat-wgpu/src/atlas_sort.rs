@@ -111,7 +111,8 @@ impl SortParamWriter<'_> {
     fn push(&mut self, value: &SortParams) -> u32 {
         let offset = self.staging.len() as u32;
         self.staging.extend_from_slice(bytemuck::bytes_of(value));
-        self.staging.resize(offset as usize + self.stride as usize, 0);
+        self.staging
+            .resize(offset as usize + self.stride as usize, 0);
         debug_assert!(self.staging.len() <= MAX_SORT_PARAM_SLOTS * self.stride as usize);
         offset
     }
@@ -669,7 +670,9 @@ impl AtlasDepthSorter {
         let max_binding = u64::from(device.limits().max_storage_buffer_binding_size);
         let pairs_bytes = checked_buf_bytes(count as usize, 8)?;
         let hist_bytes = checked_buf_bytes(hist_len as usize, 4)?;
-        if active_render_bytes > max_binding || pairs_bytes > max_binding || hist_bytes > max_binding
+        if active_render_bytes > max_binding
+            || pairs_bytes > max_binding
+            || hist_bytes > max_binding
         {
             return Err(WgpuError::InvalidInput(
                 "sort buffer binding exceeds device max_storage_buffer_binding_size",

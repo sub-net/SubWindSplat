@@ -340,7 +340,8 @@ impl StreamSource for &[u8] {
 
     #[inline]
     fn read_exact_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<()> {
-        let start = usize::try_from(offset).map_err(|_| Error::Invalid("Stream read out of bounds"))?;
+        let start =
+            usize::try_from(offset).map_err(|_| Error::Invalid("Stream read out of bounds"))?;
         let end = start
             .checked_add(dst.len())
             .ok_or(Error::Invalid("Stream read out of bounds"))?;
@@ -533,10 +534,12 @@ pub(crate) fn parse_directory<S: StreamSource>(source: &mut S) -> Result<ParsedD
             )?;
         } else if e.lattice {
             let size = 28u64 + 10 * u64::from(e.count);
-            let field_max =
-                3 * u64::from(o.width).div_ceil(32) * u64::from(o.height).div_ceil(32);
-            let max_raw =
-                size + 5 * 256 * 4 + rans::paint::HEADER_BYTES as u64 + 8 * u64::from(e.count) + field_max;
+            let field_max = 3 * u64::from(o.width).div_ceil(32) * u64::from(o.height).div_ceil(32);
+            let max_raw = size
+                + 5 * 256 * 4
+                + rans::paint::HEADER_BYTES as u64
+                + 8 * u64::from(e.count)
+                + field_max;
             check(
                 u64::from(grid.grid) * 5 <= (1u64 << 24)
                     && u64::from(e.raw) >= size
@@ -544,8 +547,7 @@ pub(crate) fn parse_directory<S: StreamSource>(source: &mut S) -> Result<ParsedD
                 "Lattice size",
             )?;
         } else if e.spatial {
-            let field_max =
-                2 * u64::from(o.width).div_ceil(32) * u64::from(o.height).div_ceil(32);
+            let field_max = 2 * u64::from(o.width).div_ceil(32) * u64::from(o.height).div_ceil(32);
             check(
                 o.stride == 16
                     && u64::from(grid.grid) * 5 <= (1u64 << 24)

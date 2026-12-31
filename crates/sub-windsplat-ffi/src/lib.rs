@@ -16,12 +16,12 @@ use sub_windsplat_core::atlas::{
     FLAG_COMPACT_ROT_8BIT, FLAG_HAS_SH1, FLAG_RANS_PLANES, FLAG_ZSTD_PLANES,
     MAX_PROGRESSIVE_LAYERS,
 };
+#[cfg(any(feature = "zstd", feature = "ruzstd"))]
+use sub_windsplat_core::Decoder;
 #[cfg(feature = "ruzstd")]
 use sub_windsplat_core::RuzstdDecoder;
 #[cfg(feature = "zstd")]
 use sub_windsplat_core::ZstdCodec;
-#[cfg(any(feature = "zstd", feature = "ruzstd"))]
-use sub_windsplat_core::Decoder;
 use sub_windsplat_core::{Entry, Options, Result as WspResult};
 
 /// Operation succeeded.
@@ -184,7 +184,10 @@ impl InnerDecoder {
         }
     }
 
-    #[cfg_attr(all(not(feature = "zstd"), not(feature = "ruzstd")), allow(unused_variables))]
+    #[cfg_attr(
+        all(not(feature = "zstd"), not(feature = "ruzstd")),
+        allow(unused_variables)
+    )]
     fn find(&self, tick: u32) -> WspResult<usize> {
         match *self {
             #[cfg(feature = "zstd")]
@@ -194,7 +197,10 @@ impl InnerDecoder {
         }
     }
 
-    #[cfg_attr(all(not(feature = "zstd"), not(feature = "ruzstd")), allow(unused_variables))]
+    #[cfg_attr(
+        all(not(feature = "zstd"), not(feature = "ruzstd")),
+        allow(unused_variables)
+    )]
     fn decode(&mut self, index: usize) -> WspResult<&[u8]> {
         match *self {
             #[cfg(feature = "zstd")]
@@ -757,8 +763,7 @@ impl From<&Gaussian3D> for SubWspAtlasGaussian {
         let (sh_rest, has_sh1) = match g.sh_rest {
             Some(r) => (
                 [
-                    r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1],
-                    r[2][2],
+                    r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2],
                 ],
                 1u8,
             ),
@@ -1058,8 +1063,7 @@ pub unsafe extern "C" fn sub_wsp_atlas_encode(
             }
         }
         if !splats.is_null() && count > 0 {
-            if let Some(input_bytes) =
-                count.checked_mul(std::mem::size_of::<SubWspAtlasGaussian>())
+            if let Some(input_bytes) = count.checked_mul(std::mem::size_of::<SubWspAtlasGaussian>())
             {
                 if input_bytes <= isize::MAX as usize
                     && (splats as usize).checked_add(input_bytes).is_some()
@@ -1099,8 +1103,7 @@ pub unsafe extern "C" fn sub_wsp_atlas_encode(
             set_last_error("splat count overflows byte length");
             return SUB_WSP_ERR_INVALID_ARG;
         };
-        if input_bytes > isize::MAX as usize
-            || (splats as usize).checked_add(input_bytes).is_none()
+        if input_bytes > isize::MAX as usize || (splats as usize).checked_add(input_bytes).is_none()
         {
             set_last_error("splat array exceeds addressable range");
             return SUB_WSP_ERR_INVALID_ARG;
@@ -1194,8 +1197,7 @@ unsafe fn atlas_decode_impl(
         set_last_error("null output buffer with non-zero capacity");
         return SUB_WSP_ERR_NULL_POINTER;
     }
-    let Some(out_cap_bytes) =
-        out_cap_count.checked_mul(std::mem::size_of::<SubWspAtlasGaussian>())
+    let Some(out_cap_bytes) = out_cap_count.checked_mul(std::mem::size_of::<SubWspAtlasGaussian>())
     else {
         set_last_error("output buffer capacity overflows byte length");
         return SUB_WSP_ERR_INVALID_ARG;
@@ -1500,8 +1502,7 @@ pub unsafe extern "C" fn sub_wsp_atlas_lod_encode(
             }
         }
         if !splats.is_null() && count > 0 {
-            if let Some(input_bytes) =
-                count.checked_mul(std::mem::size_of::<SubWspAtlasGaussian>())
+            if let Some(input_bytes) = count.checked_mul(std::mem::size_of::<SubWspAtlasGaussian>())
             {
                 if input_bytes <= isize::MAX as usize
                     && (splats as usize).checked_add(input_bytes).is_some()
@@ -1558,8 +1559,7 @@ pub unsafe extern "C" fn sub_wsp_atlas_lod_encode(
             set_last_error("splat count overflows byte length");
             return SUB_WSP_ERR_INVALID_ARG;
         };
-        if input_bytes > isize::MAX as usize
-            || (splats as usize).checked_add(input_bytes).is_none()
+        if input_bytes > isize::MAX as usize || (splats as usize).checked_add(input_bytes).is_none()
         {
             set_last_error("splat array exceeds addressable range");
             return SUB_WSP_ERR_INVALID_ARG;

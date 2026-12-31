@@ -90,13 +90,10 @@ pub(crate) fn compute_pos_bounds_indexed(
 
     #[cfg(feature = "rayon")]
     let (mut lo, mut hi) = if indices.len() >= PRUNE_RAYON_MIN_SPLATS {
-        indices
-            .par_chunks(16_384)
-            .map(chunk_bounds)
-            .reduce(
-                || ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
-                merge_bounds,
-            )
+        indices.par_chunks(16_384).map(chunk_bounds).reduce(
+            || ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
+            merge_bounds,
+        )
     } else {
         chunk_bounds(indices)
     };
@@ -182,9 +179,21 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
     let (lo, hi) = compute_pos_bounds(splats);
     let gf = g as f32;
     let scale_g = [
-        if hi[0] > lo[0] { gf / (hi[0] - lo[0]) } else { 0.0 },
-        if hi[1] > lo[1] { gf / (hi[1] - lo[1]) } else { 0.0 },
-        if hi[2] > lo[2] { gf / (hi[2] - lo[2]) } else { 0.0 },
+        if hi[0] > lo[0] {
+            gf / (hi[0] - lo[0])
+        } else {
+            0.0
+        },
+        if hi[1] > lo[1] {
+            gf / (hi[1] - lo[1])
+        } else {
+            0.0
+        },
+        if hi[2] > lo[2] {
+            gf / (hi[2] - lo[2])
+        } else {
+            0.0
+        },
     ];
 
     // Pass 1: count splats per coarse cell and mark zero-padded occupancy grid.
@@ -331,10 +340,8 @@ pub fn prune_local_competition(splats: &[Gaussian3D], opts: &AtlasOptions) -> Pr
                 }
             }
         }
-        let mut ranked: Vec<(f32, usize)> = boundary_aids
-            .iter()
-            .map(|&a| (cell_max[a], a))
-            .collect();
+        let mut ranked: Vec<(f32, usize)> =
+            boundary_aids.iter().map(|&a| (cell_max[a], a)).collect();
         ranked.sort_unstable_by(|x, y| {
             y.0.total_cmp(&x.0)
                 .then_with(|| active_cells[x.1].cmp(&active_cells[y.1]))
@@ -563,9 +570,21 @@ pub(crate) fn prune_local_competition_detailed(
     let (lo, hi) = compute_pos_bounds(splats);
     let gf = g as f32;
     let scale_g = [
-        if hi[0] > lo[0] { gf / (hi[0] - lo[0]) } else { 0.0 },
-        if hi[1] > lo[1] { gf / (hi[1] - lo[1]) } else { 0.0 },
-        if hi[2] > lo[2] { gf / (hi[2] - lo[2]) } else { 0.0 },
+        if hi[0] > lo[0] {
+            gf / (hi[0] - lo[0])
+        } else {
+            0.0
+        },
+        if hi[1] > lo[1] {
+            gf / (hi[1] - lo[1])
+        } else {
+            0.0
+        },
+        if hi[2] > lo[2] {
+            gf / (hi[2] - lo[2])
+        } else {
+            0.0
+        },
     ];
 
     // Reconstruct full-cloud padded occupancy so boundary cells match Stage 1 exactly.
@@ -660,9 +679,21 @@ pub fn evaluate_boundary_retention(
     let (lo, hi) = compute_pos_bounds(all_splats);
     let gf = g as f32;
     let scale_g = [
-        if hi[0] > lo[0] { gf / (hi[0] - lo[0]) } else { 0.0 },
-        if hi[1] > lo[1] { gf / (hi[1] - lo[1]) } else { 0.0 },
-        if hi[2] > lo[2] { gf / (hi[2] - lo[2]) } else { 0.0 },
+        if hi[0] > lo[0] {
+            gf / (hi[0] - lo[0])
+        } else {
+            0.0
+        },
+        if hi[1] > lo[1] {
+            gf / (hi[1] - lo[1])
+        } else {
+            0.0
+        },
+        if hi[2] > lo[2] {
+            gf / (hi[2] - lo[2])
+        } else {
+            0.0
+        },
     ];
 
     let mut occ = vec![0u8; p3];

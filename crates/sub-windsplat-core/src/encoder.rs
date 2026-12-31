@@ -11,8 +11,8 @@ use crate::grid::{register_pose, Frame, Grid, Pose, Site};
 use crate::lattice::{self, Field, Layout, Lookup, Search, Vec2, Votes, SIDE};
 use crate::ordered::encode_ordered;
 use crate::spatial::{encode_spatial, Candidate};
-use crate::tracking::{GuidedSearch, Tracking};
 use crate::tracking::recode;
+use crate::tracking::{GuidedSearch, Tracking};
 use crate::tree::optimize_tree_packet;
 use crate::wire::{
     build_directory, checksum, read_u32, validate_options, validate_timing, Drawing, Entry,
@@ -63,7 +63,10 @@ impl<W: std::io::Write + std::io::Seek> StreamSink for WriteSeekSink<W> {
             .0
             .seek(SeekFrom::End(0))
             .map_err(|_| crate::Error::Invalid("Output stream must be seekable"))?;
-        check(pos == 0 && end == 0, "Output stream must be initially empty")
+        check(
+            pos == 0 && end == 0,
+            "Output stream must be initially empty",
+        )
     }
 
     fn write_all_bytes(&mut self, data: &[u8]) -> Result<()> {
@@ -177,7 +180,14 @@ where
 
     for i in 0..count {
         let a = source(i)?;
-        validate_timing(&a.timing, if i > 0 { Some(&toc[i as usize - 1]) } else { None })?;
+        validate_timing(
+            &a.timing,
+            if i > 0 {
+                Some(&toc[i as usize - 1])
+            } else {
+                None
+            },
+        )?;
         let stride = o.stride as usize;
         check(
             !a.records.is_empty()
@@ -207,9 +217,8 @@ where
 
         let scheduled = o.plan && is_lattice;
         if !scheduled || a.cut || planner.full() {
-            planner.flush(|idx, anc, pkt| {
-                emit_packet(out, &mut toc, &mut stats, z, idx, anc, pkt)
-            })?;
+            planner
+                .flush(|idx, anc, pkt| emit_packet(out, &mut toc, &mut stats, z, idx, anc, pkt))?;
         }
 
         let trial = i > 0
@@ -399,19 +408,20 @@ where
             let mut l = Layout::new(grid, f.len());
             check(l.prepare(&f) && l.split == split, "Inconsistent lattice")?;
 
-            let discover = |past_frame: &[Site], past_lookup: &Lookup, votes: &mut Votes| -> Field {
-                let mut search = Search::new(&f, past_frame, past_lookup, &l, SIDE);
-                votes.reset(past_frame);
-                for t in 0..search.field.count {
-                    let v = if search.tile_points(t).len() >= 4 {
-                        search.motion(t, votes)
-                    } else {
-                        Vec2::default()
-                    };
-                    search.field.put_vector(t, v, 0);
-                }
-                search.field
-            };
+            let discover =
+                |past_frame: &[Site], past_lookup: &Lookup, votes: &mut Votes| -> Field {
+                    let mut search = Search::new(&f, past_frame, past_lookup, &l, SIDE);
+                    votes.reset(past_frame);
+                    for t in 0..search.field.count {
+                        let v = if search.tile_points(t).len() >= 4 {
+                            search.motion(t, votes)
+                        } else {
+                            Vec2::default()
+                        };
+                        search.field.put_vector(t, v, 0);
+                    }
+                    search.field
+                };
 
             let mut coarse = Field::new(grid, SIDE);
             if previous.is_empty() || cuts.binary_search(&e.timing.frame).is_ok() {
@@ -962,12 +972,7 @@ pub mod parallel {
     }
 
     /// Compute the end index of the next GOP-aligned streaming window `[start..end)`.
-    fn next_gop_window(
-        toc: &[Entry],
-        start: usize,
-        max_gops: usize,
-        max_drawings: usize,
-    ) -> usize {
+    fn next_gop_window(toc: &[Entry], start: usize, max_gops: usize, max_drawings: usize) -> usize {
         let mut end = start;
         let mut gops = 0usize;
         while end < toc.len() {
@@ -1058,7 +1063,11 @@ pub mod parallel {
                     z.compress_into_if_smaller(&tight_raw[..raw_len], level, &mut best_buf)?;
                 }
             }
-            let best: &[u8] = if best_buf.is_empty() { packet } else { &best_buf };
+            let best: &[u8] = if best_buf.is_empty() {
+                packet
+            } else {
+                &best_buf
+            };
             let e = &mut toc[i as usize];
             e.offset = stats.encoded;
             e.key = anchor_index;
@@ -1094,10 +1103,7 @@ pub mod parallel {
             {
                 let idx = win_start + drawings.len();
                 let a = source(idx as u32)?;
-                validate_timing(
-                    &a.timing,
-                    if idx > 0 { Some(&toc[idx - 1]) } else { None },
-                )?;
+                validate_timing(&a.timing, if idx > 0 { Some(&toc[idx - 1]) } else { None })?;
                 check(
                     !a.records.is_empty()
                         && a.records.len() % stride == 0
@@ -1121,8 +1127,8 @@ pub mod parallel {
                     let crc = checksum(&a.records);
                     let mut sites = Frame::new();
                     let mut patches = Vec::new();
-                    let is_spatial = o.stride == 16
-                        && register_pose(&a.records, grid, &mut sites, &mut patches);
+                    let is_spatial =
+                        o.stride == 16 && register_pose(&a.records, grid, &mut sites, &mut patches);
                     let mut layout_opt = None;
                     let mut is_lattice = false;
                     if is_spatial && o.lattice {
@@ -1296,11 +1302,7 @@ pub mod parallel {
                         .map_init(
                             || {
                                 let z_loc = ZstdCodec::new();
-                                let v_loc = if o.motion {
-                                    Some(Votes::empty())
-                                } else {
-                                    None
-                                };
+                                let v_loc = if o.motion { Some(Votes::empty()) } else { None };
                                 (z_loc, v_loc)
                             },
                             |(z_res, votes_opt), &(gi, k)| -> Result<Vec<u8>> {
@@ -1347,13 +1349,7 @@ pub mod parallel {
                                     )?
                                     .delta)
                                 } else {
-                                    encode_ordered(
-                                        &pk.records,
-                                        anc_records,
-                                        stride,
-                                        z_loc,
-                                        o.level,
-                                    )
+                                    encode_ordered(&pk.records, anc_records, stride, z_loc, o.level)
                                 }
                             },
                         )
@@ -1423,9 +1419,8 @@ pub mod parallel {
             win_start += batch_len;
         }
 
-        planner.flush(|idx, anc, pkt| {
-            emit_packet(out, &mut toc, &mut stats, &mut z, idx, anc, pkt)
-        })?;
+        planner
+            .flush(|idx, anc, pkt| emit_packet(out, &mut toc, &mut stats, &mut z, idx, anc, pkt))?;
         let index = build_directory(o, &toc, false, false, false);
         out.write_header_at_start(&index, stats.encoded)?;
         Ok(stats)
@@ -1538,79 +1533,84 @@ pub mod parallel {
             let cuts_ref: &[u32] = &cuts;
             let gop_decoded: Vec<Vec<DecodedFrame>> = gops
                 .into_par_iter()
-                .map_init(GopDecoder::default, |gd, gop| -> Result<Vec<DecodedFrame>> {
-                    let mut out_frames = Vec::with_capacity(gop.end - gop.start);
-                    for (off, (pkt, raw)) in gop.frames.into_iter().enumerate() {
-                        let i = gop.start + off;
-                        let e = toc_ref[i];
-                        let key = e.key as usize == i;
-                        gd.decode_raw(e, key, &raw, grid, stride, false, true)?;
-                        let is_cut = cuts_ref.binary_search(&e.timing.frame).is_ok();
-                        if !e.lattice {
+                .map_init(
+                    GopDecoder::default,
+                    |gd, gop| -> Result<Vec<DecodedFrame>> {
+                        let mut out_frames = Vec::with_capacity(gop.end - gop.start);
+                        for (off, (pkt, raw)) in gop.frames.into_iter().enumerate() {
+                            let i = gop.start + off;
+                            let e = toc_ref[i];
+                            let key = e.key as usize == i;
+                            gd.decode_raw(e, key, &raw, grid, stride, false, true)?;
+                            let is_cut = cuts_ref.binary_search(&e.timing.frame).is_ok();
+                            if !e.lattice {
+                                out_frames.push(DecodedFrame {
+                                    index: i,
+                                    key,
+                                    key_idx: e.key,
+                                    lattice: false,
+                                    split: 0,
+                                    orig_packet: pkt,
+                                    sites: None,
+                                    field: Field::new(grid, SIDE),
+                                    patches: Vec::new(),
+                                    need_lookup: false,
+                                    is_cut,
+                                });
+                                continue;
+                            }
+                            let sites = Arc::new(if key {
+                                gd.anchor.sites.clone()
+                            } else {
+                                gd.working.sites.clone()
+                            });
+                            let split = read_u32(&raw, 0) as usize;
+                            let mut at = 8usize;
+                            for _ in 0..5 {
+                                at += 4 + 4 * read_u32(&raw, at) as usize;
+                            }
+                            let mut field = Field::new(grid, SIDE);
+                            if !key {
+                                let flen = field.data.len();
+                                field.data.copy_from_slice(&raw[at..at + flen]);
+                                at += flen;
+                            }
+                            let encoded = read_u32(&raw, 4) as usize;
+                            let end = at
+                                + 10 * e.count as usize
+                                + if encoded != 0 {
+                                    encoded
+                                } else {
+                                    3 * e.count as usize
+                                };
+                            check(end <= raw.len(), "Bad patch offset")?;
+                            let patches = raw[end..].to_vec();
+
+                            let is_key_with_deltas =
+                                key && i + 1 < toc_ref.len() && toc_ref[i + 1].key as usize == i;
+                            let feeds_next = i + 1 < toc_ref.len()
+                                && toc_ref[i + 1].lattice
+                                && cuts_ref
+                                    .binary_search(&toc_ref[i + 1].timing.frame)
+                                    .is_err();
+
                             out_frames.push(DecodedFrame {
                                 index: i,
                                 key,
                                 key_idx: e.key,
-                                lattice: false,
-                                split: 0,
+                                lattice: true,
+                                split,
                                 orig_packet: pkt,
-                                sites: None,
-                                field: Field::new(grid, SIDE),
-                                patches: Vec::new(),
-                                need_lookup: false,
+                                sites: Some(sites),
+                                field,
+                                patches,
+                                need_lookup: is_key_with_deltas || feeds_next,
                                 is_cut,
                             });
-                            continue;
                         }
-                        let sites = Arc::new(if key {
-                            gd.anchor.sites.clone()
-                        } else {
-                            gd.working.sites.clone()
-                        });
-                        let split = read_u32(&raw, 0) as usize;
-                        let mut at = 8usize;
-                        for _ in 0..5 {
-                            at += 4 + 4 * read_u32(&raw, at) as usize;
-                        }
-                        let mut field = Field::new(grid, SIDE);
-                        if !key {
-                            let flen = field.data.len();
-                            field.data.copy_from_slice(&raw[at..at + flen]);
-                            at += flen;
-                        }
-                        let encoded = read_u32(&raw, 4) as usize;
-                        let end = at
-                            + 10 * e.count as usize
-                            + if encoded != 0 {
-                                encoded
-                            } else {
-                                3 * e.count as usize
-                            };
-                        check(end <= raw.len(), "Bad patch offset")?;
-                        let patches = raw[end..].to_vec();
-
-                        let is_key_with_deltas =
-                            key && i + 1 < toc_ref.len() && toc_ref[i + 1].key as usize == i;
-                        let feeds_next = i + 1 < toc_ref.len()
-                            && toc_ref[i + 1].lattice
-                            && cuts_ref.binary_search(&toc_ref[i + 1].timing.frame).is_err();
-
-                        out_frames.push(DecodedFrame {
-                            index: i,
-                            key,
-                            key_idx: e.key,
-                            lattice: true,
-                            split,
-                            orig_packet: pkt,
-                            sites: Some(sites),
-                            field,
-                            patches,
-                            need_lookup: is_key_with_deltas || feeds_next,
-                            is_cut,
-                        });
-                    }
-                    Ok(out_frames)
-                })
+                        Ok(out_frames)
+                    },
+                )
                 .collect::<Result<Vec<_>>>()?;
 
             let mut decoded = Vec::with_capacity(win_len);
@@ -1627,7 +1627,10 @@ pub mod parallel {
                     }
                     let sites = df.sites.as_ref().unwrap();
                     let mut l = Layout::new(grid, sites.len());
-                    check(l.prepare(sites) && l.split == df.split, "Inconsistent lattice")?;
+                    check(
+                        l.prepare(sites) && l.split == df.split,
+                        "Inconsistent lattice",
+                    )?;
                     let lu = if df.need_lookup {
                         let mut lookup = Lookup::new(grid, sites);
                         for j in 0..sites.len() {
@@ -1875,7 +1878,9 @@ pub mod parallel {
                 .par_iter()
                 .map_init(
                     || (vec![0u32; 65536], Vec::new()),
-                    |(tv, ta), &(di, ji, span)| -> Result<(Option<Field>, Option<Field>, Option<Field>)> {
+                    |(tv, ta),
+                     &(di, ji, span)|
+                     -> Result<(Option<Field>, Option<Field>, Option<Field>)> {
                         let job = &jobs_ref[ji];
                         let l = job.layout.as_ref().unwrap();
                         let f = job.sites.as_deref().unwrap();
@@ -1982,33 +1987,36 @@ pub mod parallel {
             let cands_ref: &[Vec<RecodeCand>] = &job_cands;
             let recoded: Vec<(Vec<u8>, u32)> = recode_tasks
                 .par_iter()
-                .map_init(ZstdCodec::new, |z_res, &(ji, ci)| -> Result<(Vec<u8>, u32)> {
-                    let z = match z_res {
-                        Ok(z) => z,
-                        Err(e) => return Err(e.clone()),
-                    };
-                    let job = &jobs_ref[ji];
-                    let cand = &cands_ref[ji][ci];
-                    let l = job.layout.as_ref().unwrap();
-                    let f = job.sites.as_deref().unwrap();
-                    let test_field = cand.field.as_ref().unwrap_or(&job.field);
-                    let data = if !job.key {
-                        lattice::residuals(
-                            f,
-                            l,
-                            job.anchor_sites.as_deref().unwrap(),
-                            job.anchor_lookup.as_deref().unwrap(),
-                            test_field,
-                        )
-                    } else {
-                        Vec::new()
-                    };
-                    let res_slice = if job.key { &l.raw } else { &data };
-                    let field_slice: &[u8] = if job.key { &[] } else { &test_field.data };
-                    let packet = recode(l, res_slice, field_slice, &job.patches, z, opt)?;
-                    let raw_len = z.frame_content_size(&packet)? as u32;
-                    Ok((packet, raw_len))
-                })
+                .map_init(
+                    ZstdCodec::new,
+                    |z_res, &(ji, ci)| -> Result<(Vec<u8>, u32)> {
+                        let z = match z_res {
+                            Ok(z) => z,
+                            Err(e) => return Err(e.clone()),
+                        };
+                        let job = &jobs_ref[ji];
+                        let cand = &cands_ref[ji][ci];
+                        let l = job.layout.as_ref().unwrap();
+                        let f = job.sites.as_deref().unwrap();
+                        let test_field = cand.field.as_ref().unwrap_or(&job.field);
+                        let data = if !job.key {
+                            lattice::residuals(
+                                f,
+                                l,
+                                job.anchor_sites.as_deref().unwrap(),
+                                job.anchor_lookup.as_deref().unwrap(),
+                                test_field,
+                            )
+                        } else {
+                            Vec::new()
+                        };
+                        let res_slice = if job.key { &l.raw } else { &data };
+                        let field_slice: &[u8] = if job.key { &[] } else { &test_field.data };
+                        let packet = recode(l, res_slice, field_slice, &job.patches, z, opt)?;
+                        let raw_len = z.frame_content_size(&packet)? as u32;
+                        Ok((packet, raw_len))
+                    },
+                )
                 .collect::<Result<Vec<_>>>()?;
 
             // Stage D3: Reduce per-frame candidate packets in exact deterministic order.
@@ -2225,7 +2233,9 @@ pub mod parallel {
                 .into_par_iter()
                 .map_init(
                     || (ZstdCodec::new(), Vec::new(), Vec::new()),
-                    |(z_res, map_storage, models_scratch), job| -> Result<(crate::tree::TreePacketResult, u32)> {
+                    |(z_res, map_storage, models_scratch),
+                     job|
+                     -> Result<(crate::tree::TreePacketResult, u32)> {
                         let z = match z_res {
                             Ok(z) => z,
                             Err(e) => return Err(e.clone()),
@@ -2420,7 +2430,9 @@ pub mod parallel {
                 .into_par_iter()
                 .map_init(
                     || (ZstdCodec::new(), Vec::new(), Vec::new()),
-                    |(z_res, map_storage, models_scratch), job| -> Result<(Vec<u8>, u32, bool, u32, u32)> {
+                    |(z_res, map_storage, models_scratch),
+                     job|
+                     -> Result<(Vec<u8>, u32, bool, u32, u32)> {
                         let z = match z_res {
                             Ok(z) => z,
                             Err(e) => return Err(e.clone()),
@@ -2451,7 +2463,8 @@ pub mod parallel {
                 )
                 .collect::<Result<Vec<_>>>()?;
 
-            for (offset, (best, coding, accel, tested, raw_len)) in results.into_iter().enumerate() {
+            for (offset, (best, coding, accel, tested, raw_len)) in results.into_iter().enumerate()
+            {
                 let e = &mut toc[win_start + offset];
                 stats.tested += tested;
                 if accel {

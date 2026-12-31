@@ -43,16 +43,17 @@ pub use pack::{
 pub use progressive::encode_progressive_atlas;
 pub use progressive::{
     encode_progressive_atlas_no_zstd, encode_progressive_atlas_with, extract_progressive_layer,
-    read_progressive_header, ProgressiveAtlasHeader, ProgressiveAtlasInfo,
-    ProgressiveAtlasOptions, ProgressiveLayerEntry, ProgressiveStreamDecoder,
-    MAX_PROGRESSIVE_BYTES, MAX_PROGRESSIVE_LAYERS, PROGRESSIVE_HEADER_SIZE,
-    PROGRESSIVE_LAYER_ENTRY_SIZE, PROGRESSIVE_MAGIC, PROGRESSIVE_VERSION,
+    read_progressive_header, ProgressiveAtlasHeader, ProgressiveAtlasInfo, ProgressiveAtlasOptions,
+    ProgressiveLayerEntry, ProgressiveStreamDecoder, MAX_PROGRESSIVE_BYTES, MAX_PROGRESSIVE_LAYERS,
+    PROGRESSIVE_HEADER_SIZE, PROGRESSIVE_LAYER_ENTRY_SIZE, PROGRESSIVE_MAGIC, PROGRESSIVE_VERSION,
 };
 pub use prune::{
     evaluate_boundary_retention, prune_global_top_k_opacity, prune_local_competition, PruneResult,
 };
 pub use simd::active_simd_backend;
-pub use sort::{choose_atlas_dimensions, spherical_sort_2d, spherical_sort_2d_indexed, AtlasLayout};
+pub use sort::{
+    choose_atlas_dimensions, spherical_sort_2d, spherical_sort_2d_indexed, AtlasLayout,
+};
 pub use wire::{
     crc32c, read_atlas_header, AtlasHeader, AtlasPredictor, PlaneCodec, PlaneId, PlaneTableEntry,
     ATLAS_HEADER_SIZE, ATLAS_MAGIC, ATLAS_VERSION, FLAG_COMPACT_ROT_8BIT, FLAG_HAS_SH1,
@@ -388,7 +389,9 @@ pub fn encode_atlas_with<E: FrameEncoder>(
         "Input splat count exceeds MAX_RECORDS",
     )?;
     check(
-        opts.retention_ratio.is_finite() && opts.retention_ratio > 0.0 && opts.retention_ratio <= 1.0,
+        opts.retention_ratio.is_finite()
+            && opts.retention_ratio > 0.0
+            && opts.retention_ratio <= 1.0,
         "Invalid retention_ratio (expected in (0.0, 1.0])",
     )?;
 
@@ -685,11 +688,7 @@ pub fn generate_synthetic_canopy_asset(
         let (sh, ch) = math::sin_cos_f32(0.5 * phi);
         let rot = pack::canonicalize_quat([ch, 0.15 * sin_t * cp, 0.15 * sin_t * sp, sh]);
         let opacity = 1.8 + 1.8 * rand_f32(&mut rng);
-        let sh_dc = [
-            0.14 + 0.10 * cos_t,
-            0.34 + 0.14 * cos_t,
-            0.12 + 0.06 * cp,
-        ];
+        let sh_dc = [0.14 + 0.10 * cos_t, 0.34 + 0.14 * cos_t, 0.12 + 0.06 * cp];
         let sh_rest = include_sh1.then_some([
             [0.05 * cp, 0.09 * cp, 0.03 * cp],
             [0.04 * sp, 0.08 * sp, 0.03 * sp],
@@ -724,12 +723,8 @@ pub fn generate_synthetic_canopy_asset(
         let base_s = math::ln_f32(0.015 + 0.010 * rand_f32(&mut rng));
         let scale = [base_s, base_s + 0.12, base_s - 0.18];
         let (sh, ch) = math::sin_cos_f32(0.5 * phi);
-        let rot = pack::canonicalize_quat([
-            ch * 0.92,
-            0.25 * sin_t * cp,
-            0.25 * sin_t * sp,
-            sh * 0.92,
-        ]);
+        let rot =
+            pack::canonicalize_quat([ch * 0.92, 0.25 * sin_t * cp, 0.25 * sin_t * sp, sh * 0.92]);
         let opacity = -0.8 + 1.8 * rand_f32(&mut rng);
         let sun = 0.5 + 0.5 * cos_t;
         let sh_dc = [

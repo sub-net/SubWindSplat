@@ -428,7 +428,8 @@ fn rebuild<const INK: bool, const DELTA: bool, const DEVICE_DEPTH: bool>(
             p.x = xy as u16;
             p.y = (xy >> 16) as u16;
         } else {
-            let code = u32::from(d[i]) | (u32::from(d[n + i]) << 8) | (u32::from(d[2 * n + i]) << 16);
+            let code =
+                u32::from(d[i]) | (u32::from(d[n + i]) << 8) | (u32::from(d[2 * n + i]) << 16);
             let id = if INK {
                 k = 4;
                 let pix = next.wrapping_add(code) & 0xffffff;
@@ -449,7 +450,10 @@ fn rebuild<const INK: bool, const DELTA: bool, const DEVICE_DEPTH: bool>(
         }
 
         let shape_idx = d[3 * n + i] as usize;
-        check(shape_idx < in_res.shapes[k as usize].len(), "Invalid shape index")?;
+        check(
+            shape_idx < in_res.shapes[k as usize].len(),
+            "Invalid shape index",
+        )?;
         let shape_val = in_res.shapes[k as usize][shape_idx];
         let x = i32::from(p.x / 16);
         let y = i32::from(p.y / 16);

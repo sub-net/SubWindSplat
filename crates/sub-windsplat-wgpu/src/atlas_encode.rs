@@ -10,11 +10,11 @@ use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
-use sub_windsplat_core::atlas::{AtlasOptions, Gaussian3D};
 #[cfg(not(target_arch = "wasm32"))]
 use sub_windsplat_core::atlas::{
     choose_atlas_dimensions, pack_indexed_atlas_with, AtlasInfo, NoZstdCodec,
 };
+use sub_windsplat_core::atlas::{AtlasOptions, Gaussian3D};
 #[cfg(not(target_arch = "wasm32"))]
 use sub_windsplat_core::FrameEncoder;
 use sub_windsplat_core::MAX_RECORDS;
@@ -28,7 +28,8 @@ const ENC_WG_SIZE: u32 = 256;
 const MAX_WG_PER_DIM: u32 = 65_535;
 const INITIAL_ENC_CAP: usize = 1024;
 const MAX_GRID_RES: u32 = 64;
-const MAX_GRID_CELLS: usize = (MAX_GRID_RES as usize) * (MAX_GRID_RES as usize) * (MAX_GRID_RES as usize);
+const MAX_GRID_CELLS: usize =
+    (MAX_GRID_RES as usize) * (MAX_GRID_RES as usize) * (MAX_GRID_RES as usize);
 
 /// 64-byte (`16`-byte aligned) GPU input Gaussian layout for `atlas_gpu_encode.wgsl`.
 #[repr(C)]
@@ -467,9 +468,7 @@ impl AtlasGpuEncoder {
 
         self.ensure_capacity(device, splats.len())?;
         #[cfg(not(target_arch = "wasm32"))]
-        if copy_to_readback
-            && (self.rb_metrics.is_none() || splats.len() > self.rb_metrics_cap)
-        {
+        if copy_to_readback && (self.rb_metrics.is_none() || splats.len() > self.rb_metrics_cap) {
             let new_cap = splats
                 .len()
                 .checked_next_power_of_two()
@@ -512,7 +511,11 @@ impl AtlasGpuEncoder {
         };
 
         queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&params));
-        queue.write_buffer(&self.gaussians_buf, 0, bytemuck::cast_slice(&self.input_scratch));
+        queue.write_buffer(
+            &self.gaussians_buf,
+            0,
+            bytemuck::cast_slice(&self.input_scratch),
+        );
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("subwsp-atlas-gpu-encode-encoder"),
@@ -636,16 +639,13 @@ impl AtlasGpuEncoder {
             total_cells as usize,
             sub.as_ref(),
         )?;
-        let cell_boundary = Self::map_and_read::<u32>(
-            &self.device,
-            &self.rb_boundary,
-            total_cells as usize,
-            None,
-        )?;
+        let cell_boundary =
+            Self::map_and_read::<u32>(&self.device, &self.rb_boundary, total_cells as usize, None)?;
         let rb_m = self.rb_metrics.as_ref().ok_or(WgpuError::ReadbackFailed(
             "encoder metrics readback buffer missing",
         ))?;
-        let metrics = Self::map_and_read::<GpuSplatMetrics>(&self.device, rb_m, splats.len(), None)?;
+        let metrics =
+            Self::map_and_read::<GpuSplatMetrics>(&self.device, rb_m, splats.len(), None)?;
         Ok(GpuEncodeMetricsOutput {
             cell_counts,
             cell_boundary,
@@ -673,9 +673,7 @@ impl AtlasGpuEncoder {
         let target = opts
             .target_splats
             .map(|t| (t as usize).clamp(1, n))
-            .unwrap_or_else(|| {
-                ((n as f32 * opts.retention_ratio).round() as usize).clamp(1, n)
-            });
+            .unwrap_or_else(|| ((n as f32 * opts.retention_ratio).round() as usize).clamp(1, n));
 
         let kept_indices = if target >= n {
             (0..n).collect::<Vec<usize>>()

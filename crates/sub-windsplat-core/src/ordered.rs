@@ -59,8 +59,8 @@ fn word_trial<E: FrameEncoder>(
         if selected != 0 {
             let keep = !(15u32 << (k * 4));
             let p_mask = read_u32(&choice, 0) & keep;
-            let t_mask = (read_u32(&choice, 4) & keep)
-                | if (selected & 4) != 0 { !keep } else { 0 };
+            let t_mask =
+                (read_u32(&choice, 4) & keep) | if (selected & 4) != 0 { !keep } else { 0 };
             set_u32(&mut choice, 0, p_mask);
             set_u32(&mut choice, 4, t_mask);
             modes |= selected << (k * 4);
@@ -437,8 +437,15 @@ mod simd_x86 {
             let modes_lo = modes & 0xFFFF;
             let modes_hi = modes >> 16;
             while i + 32 <= stop {
-                let tr_lo =
-                    transpose_half_32(p_ptr, n, i, 0, predict & 0xFFFF, modes_lo, &mut word_last[0..4]);
+                let tr_lo = transpose_half_32(
+                    p_ptr,
+                    n,
+                    i,
+                    0,
+                    predict & 0xFFFF,
+                    modes_lo,
+                    &mut word_last[0..4],
+                );
                 let tr_hi = transpose_half_32(
                     p_ptr,
                     n,
@@ -654,8 +661,15 @@ mod simd_x86 {
 
         let mut i = start;
         while i + 16 <= stop {
-            let tr_lo =
-                transpose_half_16(p_ptr, n, i, 0, predict & 0xFFFF, modes_lo, &mut word_last[0..4]);
+            let tr_lo = transpose_half_16(
+                p_ptr,
+                n,
+                i,
+                0,
+                predict & 0xFFFF,
+                modes_lo,
+                &mut word_last[0..4],
+            );
             if w == 16 {
                 for (k, &v0) in tr_lo.iter().enumerate() {
                     let mut v = if has_pred_lo {
@@ -911,11 +925,22 @@ mod simd_neon {
 
         let mut i = start;
         while i + 16 <= stop {
-            let tr_lo =
-                transpose_half_16(p_ptr, n, i, 0, predict & 0xFFFF, modes_lo, &mut word_last[0..4]);
+            let tr_lo = transpose_half_16(
+                p_ptr,
+                n,
+                i,
+                0,
+                predict & 0xFFFF,
+                modes_lo,
+                &mut word_last[0..4],
+            );
             if w == 16 {
                 for (k, &v0) in tr_lo.iter().enumerate() {
-                    let mut v = if has_pred_lo { vaddq_u8(v0, cvec_lo) } else { v0 };
+                    let mut v = if has_pred_lo {
+                        vaddq_u8(v0, cvec_lo)
+                    } else {
+                        v0
+                    };
                     if k == 15 && has_pred_lo {
                         cvec_lo = vandq_u8(v, pmask_lo);
                     }
@@ -1082,12 +1107,16 @@ mod simd_wasm {
                     r3 = prefix_sum_16_local(r3);
                 }
             }
-            let a0 = u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(r0, r1);
-            let a1 = u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(r2, r3);
-            let a2 =
-                u8x16_shuffle::<8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31>(r0, r1);
-            let a3 =
-                u8x16_shuffle::<8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31>(r2, r3);
+            let a0 =
+                u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(r0, r1);
+            let a1 =
+                u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(r2, r3);
+            let a2 = u8x16_shuffle::<8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31>(
+                r0, r1,
+            );
+            let a3 = u8x16_shuffle::<8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31>(
+                r2, r3,
+            );
             let mut v0 = u16x8_shuffle::<0, 8, 1, 9, 2, 10, 3, 11>(a0, a1);
             let mut v1 = u16x8_shuffle::<4, 12, 5, 13, 6, 14, 7, 15>(a0, a1);
             let mut v2 = u16x8_shuffle::<0, 8, 1, 9, 2, 10, 3, 11>(a2, a3);
@@ -1172,11 +1201,22 @@ mod simd_wasm {
 
         let mut i = start;
         while i + 16 <= stop {
-            let tr_lo =
-                transpose_half_16(p_ptr, n, i, 0, predict & 0xFFFF, modes_lo, &mut word_last[0..4]);
+            let tr_lo = transpose_half_16(
+                p_ptr,
+                n,
+                i,
+                0,
+                predict & 0xFFFF,
+                modes_lo,
+                &mut word_last[0..4],
+            );
             if w == 16 {
                 for (k, &v0) in tr_lo.iter().enumerate() {
-                    let mut v = if has_pred_lo { u8x16_add(v0, cvec_lo) } else { v0 };
+                    let mut v = if has_pred_lo {
+                        u8x16_add(v0, cvec_lo)
+                    } else {
+                        v0
+                    };
                     if k == 15 && has_pred_lo {
                         cvec_lo = v128_and(v, pmask_lo);
                     }
@@ -1340,10 +1380,10 @@ fn decode_byte_range(
             }
         }
         #[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    target_endian = "little"
-))]
+            target_arch = "aarch64",
+            target_feature = "neon",
+            target_endian = "little"
+        ))]
         {
             // SAFETY: NEON enabled at compile time; slice bounds validated by caller.
             i = unsafe {

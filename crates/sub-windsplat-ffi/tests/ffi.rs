@@ -26,7 +26,9 @@ fn last_error_str() -> String {
     let ptr = sub_wsp_last_error();
     assert!(!ptr.is_null());
     // SAFETY: `sub_wsp_last_error` always returns a valid NUL-terminated string.
-    unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+    unsafe { CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn make_sample_stream() -> (Vec<u8>, Vec<Vec<u8>>) {
@@ -101,7 +103,10 @@ fn ffi_version_and_null_safety() {
         let mut entry = SubWspEntryInfo::default();
         let mut idx = 0u32;
         let mut len = 0usize;
-        assert_eq!(sub_wsp_info(ptr::null(), &mut info), SUB_WSP_ERR_NULL_POINTER);
+        assert_eq!(
+            sub_wsp_info(ptr::null(), &mut info),
+            SUB_WSP_ERR_NULL_POINTER
+        );
         assert_eq!(
             sub_wsp_entry_info(ptr::null(), 0, &mut entry),
             SUB_WSP_ERR_NULL_POINTER
@@ -200,7 +205,13 @@ fn ffi_roundtrip_zstd_and_ruzstd() {
             let mut buf = vec![0u8; expected.len()];
             let mut out_len = 0usize;
             assert_eq!(
-                sub_wsp_decode(dec_zstd, i as u32, buf.as_mut_ptr(), buf.len(), &mut out_len),
+                sub_wsp_decode(
+                    dec_zstd,
+                    i as u32,
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &mut out_len
+                ),
                 SUB_WSP_OK
             );
             assert_eq!(out_len, expected.len());
@@ -212,7 +223,11 @@ fn ffi_roundtrip_zstd_and_ruzstd() {
         #[cfg(feature = "ruzstd")]
         {
             let dec_ru = sub_wsp_open_bytes_ruzstd(stream.as_ptr(), stream.len());
-            assert!(!dec_ru.is_null(), "ruzstd open failed: {}", last_error_str());
+            assert!(
+                !dec_ru.is_null(),
+                "ruzstd open failed: {}",
+                last_error_str()
+            );
             assert_eq!(sub_wsp_verify(dec_ru), SUB_WSP_OK);
             for (i, expected) in frames.iter().enumerate() {
                 let mut buf = vec![0u8; expected.len()];
@@ -331,11 +346,23 @@ fn ffi_atlas_null_safety_and_errors() {
             SUB_WSP_ERR_NULL_POINTER
         );
         assert_eq!(
-            sub_wsp_atlas_decode(garbage.as_ptr(), garbage.len(), ptr::null_mut(), 4, &mut out_count),
+            sub_wsp_atlas_decode(
+                garbage.as_ptr(),
+                garbage.len(),
+                ptr::null_mut(),
+                4,
+                &mut out_count
+            ),
             SUB_WSP_ERR_NULL_POINTER
         );
         assert_eq!(
-            sub_wsp_atlas_decode(garbage.as_ptr(), garbage.len(), ptr::null_mut(), 0, &mut out_count),
+            sub_wsp_atlas_decode(
+                garbage.as_ptr(),
+                garbage.len(),
+                ptr::null_mut(),
+                0,
+                &mut out_count
+            ),
             SUB_WSP_ERR_CODEC
         );
     }
@@ -477,7 +504,12 @@ fn ffi_atlas_roundtrip_zstd_ruzstd_and_rans() {
 
         let mut rans_buf = SubWspAtlasBuffer::default();
         assert_eq!(
-            sub_wsp_atlas_encode(landmarks.as_ptr(), landmarks.len(), &rans_opts, &mut rans_buf),
+            sub_wsp_atlas_encode(
+                landmarks.as_ptr(),
+                landmarks.len(),
+                &rans_opts,
+                &mut rans_buf
+            ),
             SUB_WSP_OK
         );
         let mut rans_info = SubWspAtlasInfo::default();
@@ -537,7 +569,14 @@ fn ffi_atlas_lod_roundtrip_and_safety() {
         );
         let fracs = [0.2f32, 0.3, 0.5];
         assert_eq!(
-            sub_wsp_atlas_lod_encode(c_splats.as_ptr(), 8, ptr::null(), fracs.as_ptr(), 9, &mut buf),
+            sub_wsp_atlas_lod_encode(
+                c_splats.as_ptr(),
+                8,
+                ptr::null(),
+                fracs.as_ptr(),
+                9,
+                &mut buf
+            ),
             SUB_WSP_ERR_INVALID_ARG
         );
 
@@ -615,8 +654,14 @@ fn ffi_atlas_lod_roundtrip_and_safety() {
             assert_eq!(layer_len, lod_info.layers[layer as usize].byte_len as usize);
 
             let mut ainfo = SubWspAtlasInfo::default();
-            assert_eq!(sub_wsp_atlas_info(layer_ptr, layer_len, &mut ainfo), SUB_WSP_OK);
-            assert_eq!(ainfo.splat_count, lod_info.layers[layer as usize].splat_count);
+            assert_eq!(
+                sub_wsp_atlas_info(layer_ptr, layer_len, &mut ainfo),
+                SUB_WSP_OK
+            );
+            assert_eq!(
+                ainfo.splat_count,
+                lod_info.layers[layer as usize].splat_count
+            );
 
             let n = ainfo.splat_count as usize;
             let mut out_z = vec![SubWspAtlasGaussian::default(); n];

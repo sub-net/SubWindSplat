@@ -149,10 +149,10 @@ pub struct ZstdCodec {
 impl ZstdCodec {
     /// Create a new `ZstdCodec` with reusable compression and decompression contexts.
     pub fn new() -> Result<Self> {
-        let cctx = zstd_safe::CCtx::try_create()
-            .ok_or(Error::Invalid("Missing compression context"))?;
-        let mut dctx = zstd_safe::DCtx::try_create()
-            .ok_or(Error::Invalid("Missing decompression context"))?;
+        let cctx =
+            zstd_safe::CCtx::try_create().ok_or(Error::Invalid("Missing compression context"))?;
+        let mut dctx =
+            zstd_safe::DCtx::try_create().ok_or(Error::Invalid("Missing decompression context"))?;
         dctx.set_parameter(zstd_safe::DParameter::WindowLogMax(MAX_ZSTD_WINDOW_LOG))
             .map_err(|_| Error::Invalid("Missing decompression context"))?;
         Ok(Self {

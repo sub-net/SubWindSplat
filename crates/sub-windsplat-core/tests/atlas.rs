@@ -1,12 +1,11 @@
 use sub_windsplat_core::atlas::{
     active_simd_backend, crc32c, decode_atlas, decode_atlas_no_zstd, decode_atlas_planes,
     decode_atlas_planes_no_zstd, decode_atlas_raw_planes, decode_atlas_raw_planes_no_zstd,
-    encode_atlas, encode_atlas_no_zstd, encode_progressive_atlas,
-    encode_progressive_atlas_no_zstd, evaluate_boundary_retention, extract_progressive_layer,
-    generate_synthetic_canopy_asset, inspect_atlas, pack_indexed_atlas,
-    pack_indexed_atlas_no_zstd, pack_ordered_atlas, pack_ordered_atlas_no_zstd,
-    prune_global_top_k_opacity, prune_local_competition, quaternion_dot_abs,
-    quaternion_to_rotation_matrix, read_atlas_header, read_progressive_header,
+    encode_atlas, encode_atlas_no_zstd, encode_progressive_atlas, encode_progressive_atlas_no_zstd,
+    evaluate_boundary_retention, extract_progressive_layer, generate_synthetic_canopy_asset,
+    inspect_atlas, pack_indexed_atlas, pack_indexed_atlas_no_zstd, pack_ordered_atlas,
+    pack_ordered_atlas_no_zstd, prune_global_top_k_opacity, prune_local_competition,
+    quaternion_dot_abs, quaternion_to_rotation_matrix, read_atlas_header, read_progressive_header,
     rotation_matrix_det, simd, spherical_sort_2d, spherical_sort_2d_indexed, AtlasOptions,
     AtlasPredictor, Gaussian3D, PlaneCodec, ProgressiveAtlasOptions, ProgressiveStreamDecoder,
     ATLAS_HEADER_SIZE, FLAG_COMPACT_ROT_8BIT, FLAG_HAS_SH1, FLAG_RANS_PLANES, FLAG_ZSTD_PLANES,
@@ -96,7 +95,10 @@ fn spherical_sort_is_exact_1_to_1_bijection() {
         assert!(!seen[idx], "duplicate splat index {idx} in spherical order");
         seen[idx] = true;
     }
-    assert!(seen.into_iter().all(|v| v), "missing splat index in bijection");
+    assert!(
+        seen.into_iter().all(|v| v),
+        "missing splat index in bijection"
+    );
 }
 
 #[test]
@@ -110,7 +112,11 @@ fn quantization_bounds_and_asymmetric_landmark_orientation() {
             rot: axis_angle_quat([1.0, 0.2, -0.3], 0.65),
             opacity: 2.2,
             sh_dc: [0.9, 0.1, 0.1],
-            sh_rest: Some([[0.12, -0.05, 0.02], [-0.03, 0.08, 0.01], [0.04, 0.02, -0.07]]),
+            sh_rest: Some([
+                [0.12, -0.05, 0.02],
+                [-0.03, 0.08, 0.01],
+                [0.04, 0.02, -0.07],
+            ]),
         },
         Gaussian3D {
             pos: [0.0, 3.1, 0.0],
@@ -118,7 +124,11 @@ fn quantization_bounds_and_asymmetric_landmark_orientation() {
             rot: axis_angle_quat([0.0, 1.0, 0.0], 2.15), // y-dominant
             opacity: 1.5,
             sh_dc: [0.1, 0.85, 0.2],
-            sh_rest: Some([[-0.08, 0.11, 0.03], [0.05, -0.04, 0.09], [0.01, -0.06, 0.02]]),
+            sh_rest: Some([
+                [-0.08, 0.11, 0.03],
+                [0.05, -0.04, 0.09],
+                [0.01, -0.06, 0.02],
+            ]),
         },
         Gaussian3D {
             pos: [0.0, 0.0, 4.4],
@@ -126,7 +136,11 @@ fn quantization_bounds_and_asymmetric_landmark_orientation() {
             rot: axis_angle_quat([0.0, 0.0, 1.0], 2.40), // z-dominant
             opacity: -0.4,
             sh_dc: [0.15, 0.25, 0.92],
-            sh_rest: Some([[0.03, 0.04, -0.10], [-0.09, 0.02, 0.06], [0.07, -0.03, 0.05]]),
+            sh_rest: Some([
+                [0.03, 0.04, -0.10],
+                [-0.09, 0.02, 0.06],
+                [0.07, -0.03, 0.05],
+            ]),
         },
         Gaussian3D {
             pos: [-1.7, 2.2, -0.9],
@@ -134,7 +148,11 @@ fn quantization_bounds_and_asymmetric_landmark_orientation() {
             rot: axis_angle_quat([1.0, 0.0, 0.0], 2.55), // x-dominant
             opacity: 0.7,
             sh_dc: [0.7, 0.6, 0.1],
-            sh_rest: Some([[0.06, -0.07, 0.08], [0.02, 0.05, -0.04], [-0.05, 0.09, 0.01]]),
+            sh_rest: Some([
+                [0.06, -0.07, 0.08],
+                [0.02, 0.05, -0.04],
+                [-0.05, 0.09, 0.01],
+            ]),
         },
         Gaussian3D {
             pos: [-0.8, -1.5, 1.8],
@@ -142,7 +160,11 @@ fn quantization_bounds_and_asymmetric_landmark_orientation() {
             rot: axis_angle_quat([-0.4, 0.7, 0.5], 1.75),
             opacity: 3.1,
             sh_dc: [0.4, 0.3, 0.8],
-            sh_rest: Some([[-0.02, 0.03, 0.04], [0.06, -0.08, 0.02], [0.03, 0.01, -0.05]]),
+            sh_rest: Some([
+                [-0.02, 0.03, 0.04],
+                [0.06, -0.08, 0.02],
+                [0.03, 0.01, -0.05],
+            ]),
         },
     ];
 
@@ -281,12 +303,11 @@ fn zstd_ruzstd_rans_and_predictors_roundtrip() {
             let native_planes = decode_atlas_planes(&blob).unwrap();
             let native_dec = decode_atlas(&blob).unwrap();
             assert_eq!(native_dec.splats, native_planes.unpack_to_gaussians());
-            assert_eq!(native_dec.to_flat_f32(), native_planes.unpack_attributes_f32());
-            let expected_pos: Vec<f32> = native_dec
-                .splats
-                .iter()
-                .flat_map(|s| s.pos)
-                .collect();
+            assert_eq!(
+                native_dec.to_flat_f32(),
+                native_planes.unpack_attributes_f32()
+            );
+            let expected_pos: Vec<f32> = native_dec.splats.iter().flat_map(|s| s.pos).collect();
             assert_eq!(expected_pos, native_planes.unpack_positions_f32());
 
             #[cfg(feature = "ruzstd")]
@@ -373,7 +394,10 @@ fn compression_ratio_meets_target_on_synthetic_canopy() {
     sorted_in.sort_unstable();
     let mut sorted_out = indexed_layout.order.clone();
     sorted_out.sort_unstable();
-    assert_eq!(sorted_in, sorted_out, "indexed sort must be exact 1-to-1 bijection");
+    assert_eq!(
+        sorted_in, sorted_out,
+        "indexed sort must be exact 1-to-1 bijection"
+    );
 
     let (indexed_blob, _) = pack_indexed_atlas(
         &cloud,
@@ -554,14 +578,19 @@ fn adversarial_inputs_return_clean_errors_without_panicking() {
 fn simd_kernels_match_scalar_bit_exact_across_edge_widths() {
     let backend = active_simd_backend();
     assert!(
-        matches!(backend, "avx2" | "sse2" | "neon" | "wasm-simd128" | "scalar"),
+        matches!(
+            backend,
+            "avx2" | "sse2" | "neon" | "wasm-simd128" | "scalar"
+        ),
         "unexpected SIMD backend string: {backend}"
     );
 
     let widths = [1usize, 2, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 224, 515];
     let mut state = 0x51AD_1234_5678_9ABCu64;
     let mut next_u8 = || -> u8 {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (state >> 56) as u8
     };
 
@@ -585,8 +614,14 @@ fn simd_kernels_match_scalar_bit_exact_across_edge_widths() {
         inv_scalar[0] = cur[0];
         simd::unpredict_left_delta_row(&mut inv_simd);
         simd::unpredict_left_delta_row_scalar(&mut inv_scalar);
-        assert_eq!(inv_simd, inv_scalar, "Inverse LeftDelta mismatch at width={w}");
-        assert_eq!(inv_simd, cur, "Inverse LeftDelta roundtrip failed at width={w}");
+        assert_eq!(
+            inv_simd, inv_scalar,
+            "Inverse LeftDelta mismatch at width={w}"
+        );
+        assert_eq!(
+            inv_simd, cur,
+            "Inverse LeftDelta roundtrip failed at width={w}"
+        );
 
         // 3. Forward Med2d.
         let mut med_simd = vec![0u8; w];
@@ -627,9 +662,19 @@ fn raw_planes_decode_and_unpredict_cpu_matches_decode_atlas_planes() {
     for (codec, compact_rot, include_sh1, pred) in [
         (PlaneCodec::Zstd, false, false, None),
         (PlaneCodec::Zstd, true, true, Some(AtlasPredictor::Raw)),
-        (PlaneCodec::Zstd, false, true, Some(AtlasPredictor::LeftDelta)),
+        (
+            PlaneCodec::Zstd,
+            false,
+            true,
+            Some(AtlasPredictor::LeftDelta),
+        ),
         (PlaneCodec::Zstd, true, false, Some(AtlasPredictor::Med2d)),
-        (PlaneCodec::Zstd, false, false, Some(AtlasPredictor::Paeth2d)),
+        (
+            PlaneCodec::Zstd,
+            false,
+            false,
+            Some(AtlasPredictor::Paeth2d),
+        ),
         (PlaneCodec::Rans, false, true, Some(AtlasPredictor::Med2d)),
         (PlaneCodec::Rans, true, false, Some(AtlasPredictor::Paeth2d)),
     ] {
@@ -658,8 +703,7 @@ fn raw_planes_decode_and_unpredict_cpu_matches_decode_atlas_planes() {
         };
 
         assert_eq!(raw.gpu_plane_count(), if compact_rot { 16 } else { 17 });
-        let expected_stride =
-            (raw.header.atlas_width * raw.header.atlas_height).div_ceil(4);
+        let expected_stride = (raw.header.atlas_width * raw.header.atlas_height).div_ceil(4);
         assert_eq!(raw.gpu_plane_stride_words(), expected_stride);
         assert_eq!(
             raw.to_gpu_raw_plane_words().len(),
@@ -703,10 +747,9 @@ fn progressive_wsap_silhouette_first_streaming_and_adversarial() {
     assert_eq!(info_zstd.header.total_bytes as usize, wsap_zstd.len());
 
     // Layer 0 silhouette retention >= 90% in <= 25% of total bytes!
-    let l0_bytes_frac =
-        (info_zstd.header.layers[0].byte_len as f64) / (wsap_zstd.len() as f64);
-    let l0_sil_frac = (info_zstd.layer0_boundary_cells_retained as f64)
-        / (info_zstd.boundary_cells_total as f64);
+    let l0_bytes_frac = (info_zstd.header.layers[0].byte_len as f64) / (wsap_zstd.len() as f64);
+    let l0_sil_frac =
+        (info_zstd.layer0_boundary_cells_retained as f64) / (info_zstd.boundary_cells_total as f64);
     assert!(
         l0_sil_frac >= 0.90,
         "Layer 0 silhouette retention {:.2}% < 90% ({}/{})",
@@ -777,7 +820,8 @@ fn progressive_wsap_silhouette_first_streaming_and_adversarial() {
         },
     };
     let small_cloud = generate_synthetic_canopy_asset(2_000, 0x9999_0001, false);
-    let (wsap_rans, info_rans) = encode_progressive_atlas_no_zstd(&small_cloud, &rans_opts).unwrap();
+    let (wsap_rans, info_rans) =
+        encode_progressive_atlas_no_zstd(&small_cloud, &rans_opts).unwrap();
     let mut rans_total = 0usize;
     for l in 0..3 {
         let slice = extract_progressive_layer(&wsap_rans, l).unwrap();

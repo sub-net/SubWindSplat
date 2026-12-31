@@ -24,11 +24,15 @@ fn all_wgsl_modules_parse_and_validate_with_baseline_capabilities() {
     }
     let mut validator = Validator::new(ValidationFlags::all(), Capabilities::empty());
     for &(name, src) in SHADER_MODULES {
-        let module = naga::front::wgsl::parse_str(src)
-            .unwrap_or_else(|err| panic!("WGSL parse failed for {name}:\n{}", err.emit_to_string(src)));
-        let info = validator
-            .validate(&module)
-            .unwrap_or_else(|err| panic!("WGSL validation failed for {name}:\n{}", err.emit_to_string(src)));
+        let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|err| {
+            panic!("WGSL parse failed for {name}:\n{}", err.emit_to_string(src))
+        });
+        let info = validator.validate(&module).unwrap_or_else(|err| {
+            panic!(
+                "WGSL validation failed for {name}:\n{}",
+                err.emit_to_string(src)
+            )
+        });
         assert!(
             !module.entry_points.is_empty(),
             "{name} must define at least one compute entry point"

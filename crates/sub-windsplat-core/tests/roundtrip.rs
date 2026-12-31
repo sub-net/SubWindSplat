@@ -5,10 +5,11 @@ use sub_windsplat_core::parallel;
 #[cfg(feature = "ruzstd")]
 use sub_windsplat_core::RuzstdDecoder;
 use sub_windsplat_core::{
-    accelerate_with, checksum, encode_with, forest, grid::{self, Pose}, lattice, ordered, rans,
-    spatial, track_with, tree_with, ComputeInput, ComputePatch, ComputeSite, Decoder, Drawing,
-    FrameDecoder, FrameEncoder, Grid, Options, Point, Timing, TrackOptions, TreeOptions,
-    WriteSeekSink, ZstdCodec,
+    accelerate_with, checksum, encode_with, forest,
+    grid::{self, Pose},
+    lattice, ordered, rans, spatial, track_with, tree_with, ComputeInput, ComputePatch,
+    ComputeSite, Decoder, Drawing, FrameDecoder, FrameEncoder, Grid, Options, Point, Timing,
+    TrackOptions, TreeOptions, WriteSeekSink, ZstdCodec,
 };
 
 /// Generate a valid 16-byte registered drawing with multi-scale quadtree leaves (scales 0..3),
@@ -46,47 +47,43 @@ fn make_registered_frame(
             let by = by as u32;
             let kind_pick = (tx + ty + frame_idx) % 4;
 
-            let emit_leaf = |records: &mut Vec<Point>,
-                             x: u32,
-                             y: u32,
-                             k: u32,
-                             z: &mut u16,
-                             seed: u32| {
-                let half = 1u32 << k;
-                let cx = (x * 16 + half * 8) as u16;
-                let cy = (y * 16 + half * 8) as u16;
-                let mut h = (x.wrapping_sub(dx_px as u32)).wrapping_mul(2654435761)
-                    ^ (y.wrapping_sub(dy_px as u32)).wrapping_mul(2246822519)
-                    ^ seed.wrapping_mul(3266489917);
-                h ^= h >> 16;
-                let g = (64 + ((h ^ (frame_idx * 3)) & 127)) as u8;
-                let dr = (((h >> 8) & 15) as i32 - 8) as u8;
-                let db = (((h >> 12) & 15) as i32 - 8) as u8;
-                let r = g.wrapping_add(dr);
-                let b = g.wrapping_add(db);
-                let major = match k {
-                    0 => 18,
-                    1 => 34,
-                    2 => 66,
-                    _ => 130,
+            let emit_leaf =
+                |records: &mut Vec<Point>, x: u32, y: u32, k: u32, z: &mut u16, seed: u32| {
+                    let half = 1u32 << k;
+                    let cx = (x * 16 + half * 8) as u16;
+                    let cy = (y * 16 + half * 8) as u16;
+                    let mut h = (x.wrapping_sub(dx_px as u32)).wrapping_mul(2654435761)
+                        ^ (y.wrapping_sub(dy_px as u32)).wrapping_mul(2246822519)
+                        ^ seed.wrapping_mul(3266489917);
+                    h ^= h >> 16;
+                    let g = (64 + ((h ^ (frame_idx * 3)) & 127)) as u8;
+                    let dr = (((h >> 8) & 15) as i32 - 8) as u8;
+                    let db = (((h >> 12) & 15) as i32 - 8) as u8;
+                    let r = g.wrapping_add(dr);
+                    let b = g.wrapping_add(db);
+                    let major = match k {
+                        0 => 18,
+                        1 => 34,
+                        2 => 66,
+                        _ => 130,
+                    };
+                    records.push(Point {
+                        x: cx,
+                        y: cy,
+                        z: *z,
+                        dx: 128u8.wrapping_add((((h >> 16) & 7) as i32 - 4) as u8),
+                        dy: 128u8.wrapping_add((((h >> 20) & 7) as i32 - 4) as u8),
+                        major,
+                        minor: major - 4,
+                        angle: ((h >> 24) & 255) as u8,
+                        thickness: 40,
+                        r,
+                        g,
+                        b,
+                        a: 254,
+                    });
+                    *z = z.saturating_sub(1);
                 };
-                records.push(Point {
-                    x: cx,
-                    y: cy,
-                    z: *z,
-                    dx: 128u8.wrapping_add((((h >> 16) & 7) as i32 - 4) as u8),
-                    dy: 128u8.wrapping_add((((h >> 20) & 7) as i32 - 4) as u8),
-                    major,
-                    minor: major - 4,
-                    angle: ((h >> 24) & 255) as u8,
-                    thickness: 40,
-                    r,
-                    g,
-                    b,
-                    a: 254,
-                });
-                *z = z.saturating_sub(1);
-            };
 
             match kind_pick {
                 0 => {
@@ -295,16 +292,7 @@ fn wsp2_ordered_32b_word_trial_and_random_seek() {
             for val in [x, y, z, sx, sy, sz] {
                 buf.extend_from_slice(&val.to_bits().to_le_bytes());
             }
-            buf.extend_from_slice(&[
-                (i & 255) as u8,
-                (f * 13) as u8,
-                128,
-                255,
-                10,
-                20,
-                30,
-                40,
-            ]);
+            buf.extend_from_slice(&[(i & 255) as u8, (f * 13) as u8, 128, 255, 10, 20, 30, 40]);
         }
         frames.push(Drawing {
             timing: Timing {
@@ -348,7 +336,10 @@ fn wsp2_ordered_32b_word_trial_and_random_seek() {
     }
 
     for idx in [5, 0, 3, 2, 4, 1] {
-        assert_eq!(dec_zstd.decode(idx).unwrap(), frames[idx].records.as_slice());
+        assert_eq!(
+            dec_zstd.decode(idx).unwrap(),
+            frames[idx].records.as_slice()
+        );
         #[cfg(feature = "ruzstd")]
         assert_eq!(dec_ru.decode(idx).unwrap(), frames[idx].records.as_slice());
     }
@@ -927,11 +918,26 @@ fn low_level_reuse_and_misaligned_base_guards() {
     let raw1 = make_registered_frame(128, 128, 2, 1, 1, false);
     let mut sites_reused = Vec::new();
     let mut patches_reused = vec![0xAAu8; 24];
-    assert!(grid::register_pose(&raw0, grid, &mut sites_reused, &mut patches_reused));
-    assert!(grid::register_pose(&raw1, grid, &mut sites_reused, &mut patches_reused));
+    assert!(grid::register_pose(
+        &raw0,
+        grid,
+        &mut sites_reused,
+        &mut patches_reused
+    ));
+    assert!(grid::register_pose(
+        &raw1,
+        grid,
+        &mut sites_reused,
+        &mut patches_reused
+    ));
     let mut sites_fresh = Vec::new();
     let mut patches_fresh = Vec::new();
-    assert!(grid::register_pose(&raw1, grid, &mut sites_fresh, &mut patches_fresh));
+    assert!(grid::register_pose(
+        &raw1,
+        grid,
+        &mut sites_fresh,
+        &mut patches_fresh
+    ));
     assert_eq!(sites_reused, sites_fresh);
     assert_eq!(patches_reused, patches_fresh);
 
@@ -1003,7 +1009,8 @@ fn low_level_reuse_and_misaligned_base_guards() {
     assert_eq!(res_big.lanes(&raw_big, &work).len(), 10 * sites0.len());
 
     // Shrinking into the same Workspace must still return exact bounded slice lengths.
-    work.residual.resize(lattice::PLANES * sites0.len() + 512, 0xCC);
+    work.residual
+        .resize(lattice::PLANES * sites0.len() + 512, 0xCC);
     let res_small = lattice::read_planes(
         &raw_small,
         small_sites.len(),
@@ -1017,7 +1024,10 @@ fn low_level_reuse_and_misaligned_base_guards() {
         None,
     )
     .unwrap();
-    assert_eq!(res_small.rgb(&raw_small, &work).len(), 3 * small_sites.len());
+    assert_eq!(
+        res_small.rgb(&raw_small, &work).len(),
+        3 * small_sites.len()
+    );
     assert_eq!(
         res_small.lanes(&raw_small, &work).len(),
         10 * small_sites.len()
@@ -1104,7 +1114,10 @@ fn gop_windowed_parallel_bit_exact_parity_across_multiple_windows() {
             Ok(frames[i as usize].clone())
         })
         .unwrap();
-        assert_eq!(wsp3_1t, wsp3_par, "WSP3 1T vs parallel mismatch (plan={plan})");
+        assert_eq!(
+            wsp3_1t, wsp3_par,
+            "WSP3 1T vs parallel mismatch (plan={plan})"
+        );
 
         if !plan {
             let track_opt = TrackOptions {
@@ -1256,8 +1269,13 @@ fn parallel_stages_honor_caller_frame_decoder() {
         fn frame_content_size(&self, src: &[u8]) -> sub_windsplat_core::Result<u64> {
             self.inner.frame_content_size(src)
         }
-        fn decompress_exact(&mut self, src: &[u8], dst: &mut [u8]) -> sub_windsplat_core::Result<()> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        fn decompress_exact(
+            &mut self,
+            src: &[u8],
+            dst: &mut [u8],
+        ) -> sub_windsplat_core::Result<()> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.inner.decompress_exact(src, dst)
         }
     }
@@ -1326,8 +1344,13 @@ fn parallel_stages_honor_caller_frame_decoder() {
     )
     .unwrap();
     let mut wsp5_z = Vec::new();
-    parallel::tree_parallel(&mut wsp5_z, wsp4_z.as_slice(), ZstdCodec::new().unwrap(), &tree_opt)
-        .unwrap();
+    parallel::tree_parallel(
+        &mut wsp5_z,
+        wsp4_z.as_slice(),
+        ZstdCodec::new().unwrap(),
+        &tree_opt,
+    )
+    .unwrap();
     let mut wsp6_z = Vec::new();
     parallel::accelerate_parallel(
         &mut wsp6_z,
@@ -1507,9 +1530,6 @@ fn multi_gop_batched_pack_early_keyframe_promotion_and_parallel_tracking_parity(
     let mut dec6 = Decoder::from_slice_zstd(&wsp6_par).unwrap();
     for (i, fr) in frames.iter().enumerate() {
         assert_eq!(dec6.decode(i).unwrap(), fr.records.as_slice());
-        assert_eq!(
-            dec6.inspect(i).unwrap().len(),
-            (fr.records.len() / 16) * 4
-        );
+        assert_eq!(dec6.inspect(i).unwrap().len(), (fr.records.len() / 16) * 4);
     }
 }

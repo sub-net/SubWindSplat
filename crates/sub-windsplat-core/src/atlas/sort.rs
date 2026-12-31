@@ -164,9 +164,21 @@ fn pack_spherical_key(
     cz: f32,
     inv_max_r: f32,
 ) -> SortKey {
-    let dx = if s.pos[0].is_finite() { s.pos[0] - cx } else { 0.0 };
-    let dy = if s.pos[1].is_finite() { s.pos[1] - cy } else { 0.0 };
-    let dz = if s.pos[2].is_finite() { s.pos[2] - cz } else { 0.0 };
+    let dx = if s.pos[0].is_finite() {
+        s.pos[0] - cx
+    } else {
+        0.0
+    };
+    let dy = if s.pos[1].is_finite() {
+        s.pos[1] - cy
+    } else {
+        0.0
+    };
+    let dz = if s.pos[2].is_finite() {
+        s.pos[2] - cz
+    } else {
+        0.0
+    };
     let r2 = dx * dx + dy * dy + dz * dz;
     let (neg_cos_theta, r) = if r2 > 1e-24 {
         let inv_r = fast_inv_sqrt_f32(r2);

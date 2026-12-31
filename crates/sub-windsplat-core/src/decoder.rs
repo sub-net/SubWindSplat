@@ -85,8 +85,14 @@ impl<S: StreamSource, D: FrameDecoder> Decoder<S, D> {
 
     /// Locate the drawing index covering absolute timeline `tick` (including holds).
     pub fn find(&self, tick: u32) -> Result<usize> {
-        let first = self.toc.first().ok_or(crate::Error::Invalid("Outside timeline"))?;
-        let last = self.toc.last().ok_or(crate::Error::Invalid("Outside timeline"))?;
+        let first = self
+            .toc
+            .first()
+            .ok_or(crate::Error::Invalid("Outside timeline"))?;
+        let last = self
+            .toc
+            .last()
+            .ok_or(crate::Error::Invalid("Outside timeline"))?;
         let end_tick = u64::from(last.timing.frame) + u64::from(last.timing.hold);
         check(
             tick >= first.timing.frame && u64::from(tick) < end_tick,
@@ -227,7 +233,10 @@ impl<S: StreamSource, D: FrameDecoder> Decoder<S, D> {
             } else {
                 undo_ordered(raw_slice, &[], &mut self.anchor.bytes, stride)?;
             }
-            check(checksum(&self.anchor.bytes) == e.crc, "Decoded checksum mismatch")?;
+            check(
+                checksum(&self.anchor.bytes) == e.crc,
+                "Decoded checksum mismatch",
+            )?;
         } else {
             self.working.unsorted_guide.clear();
             self.working.guide.clear();
@@ -257,7 +266,12 @@ impl<S: StreamSource, D: FrameDecoder> Decoder<S, D> {
                     Some(&mut self.scratch.depth),
                 )?;
             } else {
-                undo_ordered(raw_slice, &self.anchor.bytes, &mut self.working.bytes, stride)?;
+                undo_ordered(
+                    raw_slice,
+                    &self.anchor.bytes,
+                    &mut self.working.bytes,
+                    stride,
+                )?;
             }
             check(
                 checksum(&self.working.bytes) == e.crc,

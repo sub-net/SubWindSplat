@@ -124,7 +124,9 @@ impl WspDecoder {
     /// Number of splat records in drawing `index`.
     #[wasm_bindgen]
     pub fn drawing_record_count(&self, index: usize) -> Result<u32, JsValue> {
-        self.entry_inner(index).map(|e| e.count).map_err(to_js_error)
+        self.entry_inner(index)
+            .map(|e| e.count)
+            .map_err(to_js_error)
     }
 
     /// Starting timeline tick of drawing `index`.
@@ -853,7 +855,12 @@ mod tests {
 
         for (codec, compact_rot, pos_bits, expected_flag) in [
             (PlaneCodec::Zstd, false, 16u8, FLAG_ZSTD_PLANES),
-            (PlaneCodec::Rans, true, 14u8, FLAG_RANS_PLANES | FLAG_COMPACT_ROT_8BIT),
+            (
+                PlaneCodec::Rans,
+                true,
+                14u8,
+                FLAG_RANS_PLANES | FLAG_COMPACT_ROT_8BIT,
+            ),
         ] {
             let opts = AtlasOptions {
                 plane_codec: codec,
@@ -904,7 +911,10 @@ mod tests {
 
             let raw_words = dec.decode_raw_gpu_plane_words_inner().unwrap();
             assert_eq!(raw_words, ref_raw.to_gpu_raw_plane_words());
-            assert_eq!(dec.plane_predictors(), ref_raw.gpu_plane_predictors().to_vec());
+            assert_eq!(
+                dec.plane_predictors(),
+                ref_raw.gpu_plane_predictors().to_vec()
+            );
 
             let positions = dec.decode_positions_inner().unwrap();
             assert_eq!(positions.len(), dec.splat_count() as usize * 3);
@@ -942,7 +952,10 @@ mod tests {
                 saw_layer0_early = true;
             }
         }
-        assert!(saw_layer0_early, "Layer 0 must become ready before stream completes");
+        assert!(
+            saw_layer0_early,
+            "Layer 0 must become ready before stream completes"
+        );
         assert!(dec.has_header());
         assert!(dec.is_complete());
         assert_eq!(dec.layer_count(), 3);
@@ -965,7 +978,8 @@ mod tests {
                 ref_raw.gpu_plane_predictors().to_vec()
             );
             assert_eq!(
-                dec.decode_layer_raw_gpu_plane_words_inner(layer_idx).unwrap(),
+                dec.decode_layer_raw_gpu_plane_words_inner(layer_idx)
+                    .unwrap(),
                 ref_raw.to_gpu_raw_plane_words()
             );
             assert_eq!(

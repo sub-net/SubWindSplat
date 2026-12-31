@@ -91,14 +91,15 @@ fn distance_bounded(p: &Point, q: &Point, ink: bool) -> u32 {
     if cost > 52 {
         return cost;
     }
-    cost += distance8(i32::from(p.r) - i32::from(q.r))
-        + distance8(i32::from(p.b) - i32::from(q.b));
+    cost += distance8(i32::from(p.r) - i32::from(q.r)) + distance8(i32::from(p.b) - i32::from(q.b));
     if cost > 52 {
         return cost;
     }
     if !ink {
         cost += (distance8(i32::from(p.angle) - i32::from(q.angle)) / 2).min(32)
-            + 2 * (i32::from(p.major) - i32::from(q.major)).unsigned_abs().min(12);
+            + 2 * (i32::from(p.major) - i32::from(q.major))
+                .unsigned_abs()
+                .min(12);
     }
     cost += ((i32::from(p.a) - i32::from(q.a)).unsigned_abs() / 3).min(18);
     cost
@@ -202,7 +203,9 @@ impl Tracking {
             + distance8(i32::from(p.b) - i32::from(q.b));
         if !ink {
             cost += (distance8(i32::from(p.angle) - i32::from(q.angle)) / 2).min(32)
-                + 2 * (i32::from(p.major) - i32::from(q.major)).unsigned_abs().min(12);
+                + 2 * (i32::from(p.major) - i32::from(q.major))
+                    .unsigned_abs()
+                    .min(12);
         }
         cost += ((i32::from(p.a) - i32::from(q.a)).unsigned_abs() / 3).min(18);
         cost
@@ -311,8 +314,8 @@ impl Tracking {
             }
             let dx = i32::from(q.x / 16) - x;
             let dy = i32::from(q.y / 16) - y;
-            let offset = ((dx - v.x).abs() + (dy - v.y).abs())
-                .min((dx - alt.x).abs() + (dy - alt.y).abs());
+            let offset =
+                ((dx - v.x).abs() + (dy - v.y).abs()).min((dx - alt.x).abs() + (dy - alt.y).abs());
             let mut penalty = (offset * 3).min((dx.abs() + dy.abs()) * 2 + 4).min(28);
             let tr = &self.tracks[j];
             if tr.life > 1 {

@@ -316,7 +316,8 @@ impl ParamWriter<'_> {
         let bytes = bytemuck::bytes_of(value);
         debug_assert!(bytes.len() <= self.stride as usize);
         self.staging.extend_from_slice(bytes);
-        self.staging.resize(offset as usize + self.stride as usize, 0);
+        self.staging
+            .resize(offset as usize + self.stride as usize, 0);
         debug_assert!(
             self.staging.len() <= MAX_PARAM_SLOTS * self.stride as usize,
             "exceeded MAX_PARAM_SLOTS uniform ring capacity"
@@ -526,7 +527,9 @@ fn validate_metadata(input: &ComputeFrameRef<'_>, anchor_count: u32) -> Result<(
         return Err(WgpuError::InvalidInput("frame split exceeds count"));
     }
     if input.sites.len() < count as usize {
-        return Err(WgpuError::InvalidInput("sites slice shorter than frame.count"));
+        return Err(WgpuError::InvalidInput(
+            "sites slice shorter than frame.count",
+        ));
     }
     if input.patches.len() < patch_count as usize {
         return Err(WgpuError::InvalidInput(
@@ -1065,12 +1068,7 @@ impl RingSlot {
             clamped_buf_bytes(lvl2_elems, 4),
             wgpu::BufferUsages::empty(),
         );
-        let lvl3 = create_storage_buf(
-            device,
-            "subwsp-scan-lvl3",
-            16,
-            wgpu::BufferUsages::empty(),
-        );
+        let lvl3 = create_storage_buf(device, "subwsp-scan-lvl3", 16, wgpu::BufferUsages::empty());
         let pairs_a = create_storage_buf(
             device,
             "subwsp-pairs-a",
@@ -1338,10 +1336,7 @@ impl WgpuRingReconstructor {
         let site_cap = clamp_capacity(site_cap, INITIAL_SITE_CAP);
         let patch_cap = clamp_capacity(patch_cap, INITIAL_PATCH_CAP);
         let anchor_cap = clamp_capacity(site_cap, INITIAL_ANCHOR_CAP);
-        let param_stride = device
-            .limits()
-            .min_uniform_buffer_offset_alignment
-            .max(256);
+        let param_stride = device.limits().min_uniform_buffer_offset_alignment.max(256);
 
         let pipelines = Pipelines::new(device);
         let anchors: Vec<AnchorSlot> = (0..slot_count)

@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use sub_windsplat_core::{
     accelerate, encode, parallel, track, tree, Decoder, Drawing, Error, FastStats, FileSource,
-    FrameDecoder, Options, Result, Stats, Timing, TrackOptions, TrackStats, TreeOptions,
-    TreeStats, WriteSeekSink, ZstdCodec, MAX_RECORDS,
+    FrameDecoder, Options, Result, Stats, Timing, TrackOptions, TrackStats, TreeOptions, TreeStats,
+    WriteSeekSink, ZstdCodec, MAX_RECORDS,
 };
 
 const HELP: &str = "\
@@ -88,8 +88,7 @@ fn parse_u32(s: &str) -> Result<u32> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return Err(err("Expected unsigned integer"));
     }
-    s.parse::<u32>()
-        .map_err(|_| err("Integer exceeds 32 bits"))
+    s.parse::<u32>().map_err(|_| err("Integer exceeds 32 bits"))
 }
 
 fn fresh(path: &Path) -> Result<()> {
@@ -156,9 +155,9 @@ fn save_file(path: &Path, data: &[u8]) -> Result<()> {
 fn duration_seconds<D: FrameDecoder>(d: &Decoder<FileSource, D>) -> f64 {
     let ix = d.index();
     let o = d.options();
-    let ticks =
-        u64::from(ix.last().unwrap().timing.frame) + u64::from(ix.last().unwrap().timing.hold)
-            - u64::from(ix.first().unwrap().timing.frame);
+    let ticks = u64::from(ix.last().unwrap().timing.frame)
+        + u64::from(ix.last().unwrap().timing.hold)
+        - u64::from(ix.first().unwrap().timing.frame);
     (ticks as f64) * f64::from(o.fps_den) / f64::from(o.fps_num)
 }
 
@@ -235,19 +234,14 @@ fn cmd_pack(args: &[OsString]) -> Result<()> {
                     let mut lens = [0.0f32; 4];
                     for slot in &mut lens {
                         let ls = parts.next().ok_or_else(|| err("Invalid timeline row"))?;
-                        *slot = ls
-                            .parse::<f32>()
-                            .map_err(|_| err("Invalid timeline row"))?;
+                        *slot = ls.parse::<f32>().map_err(|_| err("Invalid timeline row"))?;
                     }
                     // Remaining substring is the path (may contain spaces).
-                    let name_idx = line
-                        .split_whitespace()
-                        .take(7)
-                        .fold(0usize, |acc, tok| {
-                            let rest = &line[acc..];
-                            let pos = rest.find(tok).unwrap();
-                            acc + pos + tok.len()
-                        });
+                    let name_idx = line.split_whitespace().take(7).fold(0usize, |acc, tok| {
+                        let rest = &line[acc..];
+                        let pos = rest.find(tok).unwrap();
+                        acc + pos + tok.len()
+                    });
                     let name = line[name_idx..].trim_start();
                     if name.is_empty() {
                         return Err(err("Invalid timeline row"));
@@ -478,7 +472,9 @@ fn run_bench<D: FrameDecoder>(d: &mut Decoder<FileSource, D>) -> Result<()> {
         let mut ms = Vec::with_capacity(n * 3);
         let mut state = 7u64;
         let mut next_u64 = || -> u64 {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             state
         };
         for _ in 0..3 {
@@ -572,11 +568,7 @@ fn run_unpack<D: FrameDecoder>(d: &mut Decoder<FileSource, D>, dir: &Path) -> Re
     let n = d.index().len();
     let stride = d.options().stride;
     for i in 0..n {
-        let name = format!(
-            "{:07}{}",
-            i,
-            if stride == 32 { ".splat" } else { ".raw" }
-        );
+        let name = format!("{:07}{}", i, if stride == 32 { ".splat" } else { ".raw" });
         let data = d.decode(i)?;
         save_file(&dir.join(&name), data)?;
         let e = d.index()[i];
@@ -598,7 +590,9 @@ fn run_unpack<D: FrameDecoder>(d: &mut Decoder<FileSource, D>, dir: &Path) -> Re
 
 fn cmd_compare(args: &[OsString]) -> Result<()> {
     if args.len() < 4 || args.len() > 6 {
-        return Err(err("Usage: sub-windsplat compare FILE.wsp LEVEL [--whole] [--temporal]"));
+        return Err(err(
+            "Usage: sub-windsplat compare FILE.wsp LEVEL [--whole] [--temporal]",
+        ));
     }
     let path = PathBuf::from(&args[2]);
     let level: i32 = arg_str(&args[3])?
@@ -613,7 +607,11 @@ fn cmd_compare(args: &[OsString]) -> Result<()> {
         match arg_str(flag)? {
             "--whole" if !whole => whole = true,
             "--temporal" if !temporal => temporal = true,
-            _ => return Err(err("Usage: sub-windsplat compare FILE.wsp LEVEL [--whole] [--temporal]")),
+            _ => {
+                return Err(err(
+                    "Usage: sub-windsplat compare FILE.wsp LEVEL [--whole] [--temporal]",
+                ))
+            }
         }
     }
 
@@ -1022,8 +1020,12 @@ mod atlas_cli {
                 Self::U8 => i64::from(bytes[0]),
                 Self::I16 => i64::from(i16::from_le_bytes([bytes[0], bytes[1]])),
                 Self::U16 => i64::from(u16::from_le_bytes([bytes[0], bytes[1]])),
-                Self::I32 => i64::from(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
-                Self::U32 => i64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
+                Self::I32 => {
+                    i64::from(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+                }
+                Self::U32 => {
+                    i64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+                }
                 Self::F32 | Self::F64 => {
                     return Err(err("PLY list count property must be an integer type"))
                 }
@@ -1310,8 +1312,8 @@ mod atlas_cli {
                                                 "Truncated binary PLY list before vertex element",
                                             ));
                                         }
-                                        let list_len =
-                                            count_ty.read_le_usize(&payload[cursor..cursor + csz])?;
+                                        let list_len = count_ty
+                                            .read_le_usize(&payload[cursor..cursor + csz])?;
                                         cursor += csz;
                                         let list_bytes = list_len
                                             .checked_mul(item_ty.byte_size())
@@ -1368,12 +1370,9 @@ mod atlas_cli {
                     #[inline]
                     fn read_f32_opt(row: &[u8], off: Option<usize>, default: f32) -> f32 {
                         match off {
-                            Some(o) => f32::from_le_bytes([
-                                row[o],
-                                row[o + 1],
-                                row[o + 2],
-                                row[o + 3],
-                            ]),
+                            Some(o) => {
+                                f32::from_le_bytes([row[o], row[o + 1], row[o + 2], row[o + 3]])
+                            }
                             None => default,
                         }
                     }
@@ -1510,8 +1509,8 @@ mod atlas_cli {
     }
 
     fn read_ply_gaussians(path: &Path) -> Result<(Vec<Gaussian3D>, usize)> {
-        let data = fs::read(path)
-            .map_err(|_| err(format!("Cannot read PLY file: {}", path.display())))?;
+        let data =
+            fs::read(path).map_err(|_| err(format!("Cannot read PLY file: {}", path.display())))?;
         let file_len = data.len();
         let splats = parse_ply_gaussians(&data)?;
         Ok((splats, file_len))
@@ -1639,7 +1638,9 @@ mod atlas_cli {
             "zstd" => Ok(PlaneCodec::Zstd),
             "rans" => Ok(PlaneCodec::Rans),
             "raw" => Ok(PlaneCodec::Raw),
-            _ => Err(err(format!("Unknown atlas plane codec: {s} (use zstd|rans|raw)"))),
+            _ => Err(err(format!(
+                "Unknown atlas plane codec: {s} (use zstd|rans|raw)"
+            ))),
         }
     }
 
@@ -1839,8 +1840,12 @@ mod atlas_cli {
             ));
         }
 
-        let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0].display())))?;
+        let data = fs::read(&positional[0]).map_err(|_| {
+            err(format!(
+                "Cannot read WSA1 file: {}",
+                positional[0].display()
+            ))
+        })?;
         let decoded = if use_ruzstd {
             decode_atlas_ruzstd(&data)?
         } else {
@@ -1876,8 +1881,12 @@ mod atlas_cli {
         if positional.len() != 1 {
             return Err(err("Usage: sub-windsplat atlas-info [--planes] IN.wsa"));
         }
-        let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0].display())))?;
+        let data = fs::read(&positional[0]).map_err(|_| {
+            err(format!(
+                "Cannot read WSA1 file: {}",
+                positional[0].display()
+            ))
+        })?;
         let info = inspect_atlas(&data)?;
         let h = info.header;
         let extent = h.extent_xyz_m();
@@ -1964,8 +1973,12 @@ mod atlas_cli {
             ));
         }
 
-        let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSA1 file: {}", positional[0].display())))?;
+        let data = fs::read(&positional[0]).map_err(|_| {
+            err(format!(
+                "Cannot read WSA1 file: {}",
+                positional[0].display()
+            ))
+        })?;
         let info = inspect_atlas(&data)?;
         let decoded = match decoder_choice {
             Some(true) => {
@@ -1982,12 +1995,16 @@ mod atlas_cli {
                 let p_z = decode_atlas_planes(&data)?;
                 let p_r = decode_atlas_planes_ruzstd(&data)?;
                 if p_z != p_r || p_z.pack_gpu_splats_flat() != p_r.pack_gpu_splats_flat() {
-                    return Err(err("Decoded planes mismatch between zstd and ruzstd backends"));
+                    return Err(err(
+                        "Decoded planes mismatch between zstd and ruzstd backends",
+                    ));
                 }
                 let d_z = decode_atlas(&data)?;
                 let d_r = decode_atlas_ruzstd(&data)?;
                 if d_z != d_r {
-                    return Err(err("Decoded splats mismatch between zstd and ruzstd backends"));
+                    return Err(err(
+                        "Decoded splats mismatch between zstd and ruzstd backends",
+                    ));
                 }
                 d_z
             }
@@ -2296,7 +2313,9 @@ mod atlas_cli {
                 let mut seen = vec![false; cloud.len()];
                 for &idx in &layout.order {
                     if idx >= cloud.len() || !expected_mask[idx] || seen[idx] {
-                        return Err(err("Spherical sort bijection collision or out-of-set index"));
+                        return Err(err(
+                            "Spherical sort bijection collision or out-of-set index",
+                        ));
                     }
                     seen[idx] = true;
                 }
@@ -2404,13 +2423,17 @@ mod atlas_cli {
         let decode_entropy_only_ruzstd_ms = median_ms(&mut raw_ruzstd_samples);
         let raw_ruzstd = raw_ruzstd_ref.unwrap();
         if raw_native != raw_ruzstd {
-            return Err(err("Entropy-only raw plane decode native vs ruzstd parity mismatch"));
+            return Err(err(
+                "Entropy-only raw plane decode native vs ruzstd parity mismatch",
+            ));
         }
 
         // Measure CPU GPU-splat packing (`DecodedAtlasPlanes::pack_gpu_splats_flat`).
         let decoded_planes = decode_atlas_planes(&encoded)?;
         if raw_native.unpredict_cpu()? != decoded_planes {
-            return Err(err("Raw plane unpredict_cpu() mismatch vs decode_atlas_planes()"));
+            return Err(err(
+                "Raw plane unpredict_cpu() mismatch vs decode_atlas_planes()",
+            ));
         }
         let mut gpu_pack_samples = Vec::with_capacity(iters);
         for _ in 0..iters {
@@ -2592,7 +2615,12 @@ mod atlas_cli {
         );
         println!(
             "  silhouette_retention   {:.2}% ({}/{}) vs global_top_k {:.2}% ({}/{})",
-            lc_boundary_pct, boundary_retained, boundary_total, gk_boundary_pct, gk_retained, gk_total
+            lc_boundary_pct,
+            boundary_retained,
+            boundary_total,
+            gk_boundary_pct,
+            gk_retained,
+            gk_total
         );
         println!(
             "  quant_orientation      max_pos_err {:.6} m (bound {:.6} m) | min_|qdot| {:.6} | max_|det(R)-1| {:.2e}",
@@ -2608,7 +2636,11 @@ mod atlas_cli {
             if ratio_ply < 25.0 {
                 failures.push(format!("compression ratio {ratio_ply:.2}x < 25.0x"));
             }
-            if count == 100_000 && !opts.include_sh1 && opts.retention_ratio <= 0.51 && encoded.len() > 750_000 {
+            if count == 100_000
+                && !opts.include_sh1
+                && opts.retention_ratio <= 0.51
+                && encoded.len() > 750_000
+            {
                 failures.push(format!("wsa1_bytes {} > 750000 B", encoded.len()));
             }
             if map_prep_ms > 80.0 {
@@ -2621,7 +2653,9 @@ mod atlas_cli {
                 failures.push(format!("decode_ruzstd {ruzstd_decode_ms:.2} ms > 120.0 ms"));
             }
             if lc_boundary_pct < 95.0 {
-                failures.push(format!("silhouette_retention {lc_boundary_pct:.2}% < 95.0%"));
+                failures.push(format!(
+                    "silhouette_retention {lc_boundary_pct:.2}% < 95.0%"
+                ));
             }
             if lc_boundary_pct <= gk_boundary_pct {
                 failures.push(format!(
@@ -2807,8 +2841,8 @@ mod atlas_cli {
         } else {
             100.0
         };
-        let l0_byte_pct = 100.0 * (info.header.layers[0].byte_len as f64)
-            / (encoded.len().max(1) as f64);
+        let l0_byte_pct =
+            100.0 * (info.header.layers[0].byte_len as f64) / (encoded.len().max(1) as f64);
         println!(
             "WSAP{} | {} -> {} splats | {} layers | layer0 {:.1}% bytes, silhouette {:.2}% ({}/{})",
             info.header.version,
@@ -2877,8 +2911,12 @@ mod atlas_cli {
             ));
         }
 
-        let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSAP file: {}", positional[0].display())))?;
+        let data = fs::read(&positional[0]).map_err(|_| {
+            err(format!(
+                "Cannot read WSAP file: {}",
+                positional[0].display()
+            ))
+        })?;
         let header = read_progressive_header(&data)?;
         let last_layer = match max_layer {
             Some(k) => {
@@ -2979,8 +3017,12 @@ mod atlas_cli {
             ));
         }
 
-        let data = fs::read(&positional[0])
-            .map_err(|_| err(format!("Cannot read WSAP file: {}", positional[0].display())))?;
+        let data = fs::read(&positional[0]).map_err(|_| {
+            err(format!(
+                "Cannot read WSAP file: {}",
+                positional[0].display()
+            ))
+        })?;
         let header = read_progressive_header(&data)?;
         if data.len() != header.total_bytes as usize {
             return Err(err(format!(
@@ -3000,14 +3042,18 @@ mod atlas_cli {
             }
         }
         if !stream.is_complete() || streamed_layers.len() != header.layers.len() {
-            return Err(err("ProgressiveStreamDecoder did not emit all layers cleanly"));
+            return Err(err(
+                "ProgressiveStreamDecoder did not emit all layers cleanly",
+            ));
         }
 
         let mut total_splats = 0usize;
         let mut max_det_err = 0.0f32;
         for (idx, (emitted_idx, emitted_bytes)) in streamed_layers.iter().enumerate() {
             if *emitted_idx != idx {
-                return Err(err("Out-of-order progressive layer emitted by stream decoder"));
+                return Err(err(
+                    "Out-of-order progressive layer emitted by stream decoder",
+                ));
             }
             let direct_bytes = extract_progressive_layer(&data, idx)?;
             if emitted_bytes.as_slice() != direct_bytes {
@@ -3050,7 +3096,9 @@ mod atlas_cli {
                     || !g.opacity.is_finite()
                     || !g.sh_dc.iter().all(|v| v.is_finite())
                 {
-                    return Err(err(format!("Non-finite attribute in layer {idx} splat {s_idx}")));
+                    return Err(err(format!(
+                        "Non-finite attribute in layer {idx} splat {s_idx}"
+                    )));
                 }
                 let det = rotation_matrix_det(&quaternion_to_rotation_matrix(g.rot));
                 let derr = (det - 1.0).abs();
@@ -3067,7 +3115,9 @@ mod atlas_cli {
         }
 
         if total_splats != header.total_splat_count as usize {
-            return Err(err("Total decoded splats across layers != header total_splat_count"));
+            return Err(err(
+                "Total decoded splats across layers != header total_splat_count",
+            ));
         }
 
         println!(

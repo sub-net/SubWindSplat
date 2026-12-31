@@ -382,7 +382,10 @@ pub fn undo_spatial_with_scratch(
     } else {
         None
     };
-    check(end <= 4 + 18 * n && (end - 4).is_multiple_of(8), "Invalid patch length")?;
+    check(
+        end <= 4 + 18 * n && (end - 4).is_multiple_of(8),
+        "Invalid patch length",
+    )?;
 
     pose.sites.resize(n, Site::default());
     let mut key = 0u32;

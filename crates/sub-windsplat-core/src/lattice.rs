@@ -680,7 +680,12 @@ pub struct Vec2 {
 }
 
 #[inline(always)]
-pub fn match_site<'a>(lookup: &Lookup, ref_frame: &'a [Site], s: &Site, v: Vec2) -> Option<&'a Site> {
+pub fn match_site<'a>(
+    lookup: &Lookup,
+    ref_frame: &'a [Site],
+    s: &Site,
+    v: Vec2,
+) -> Option<&'a Site> {
     let x = i32::from(s.p.x / 16) + v.x;
     let y = i32::from(s.p.y / 16) + v.y;
     let ink = kind(s, lookup.g) == 4;
@@ -1366,10 +1371,38 @@ impl<'a> Search<'a> {
                 }
                 for step in [2i32, 1i32] {
                     let c = if step == 2 { center } else { v };
-                    try_offset(Vec2 { x: c.x - step, y: c.y }, &mut best, &mut v);
-                    try_offset(Vec2 { x: c.x + step, y: c.y }, &mut best, &mut v);
-                    try_offset(Vec2 { x: c.x, y: c.y - step }, &mut best, &mut v);
-                    try_offset(Vec2 { x: c.x, y: c.y + step }, &mut best, &mut v);
+                    try_offset(
+                        Vec2 {
+                            x: c.x - step,
+                            y: c.y,
+                        },
+                        &mut best,
+                        &mut v,
+                    );
+                    try_offset(
+                        Vec2 {
+                            x: c.x + step,
+                            y: c.y,
+                        },
+                        &mut best,
+                        &mut v,
+                    );
+                    try_offset(
+                        Vec2 {
+                            x: c.x,
+                            y: c.y - step,
+                        },
+                        &mut best,
+                        &mut v,
+                    );
+                    try_offset(
+                        Vec2 {
+                            x: c.x,
+                            y: c.y + step,
+                        },
+                        &mut best,
+                        &mut v,
+                    );
                 }
             }
             self.field.put_vector(t, v, best.1);
@@ -1824,7 +1857,10 @@ pub fn read_planes(
             .checked_mul(16)
             .and_then(|v| min_ctx.checked_add(v))
             .ok_or(crate::Error::Invalid("Invalid lattice planes"))?;
-        check(color_bytes >= min_ctx && color_bytes <= max_ctx, "Bad context length")?;
+        check(
+            color_bytes >= min_ctx && color_bytes <= max_ctx,
+            "Bad context length",
+        )?;
     } else {
         let max_paint = n
             .checked_mul(6)
@@ -1938,16 +1974,8 @@ pub fn read_planes(
             } else {
                 None
             };
-            let mut walker = forest::Walker::new(
-                g,
-                &field,
-                past_map,
-                None,
-                Some(res_buf),
-                n,
-                split,
-                storage,
-            );
+            let mut walker =
+                forest::Walker::new(g, &field, past_map, None, Some(res_buf), n, split, storage);
             walker.direct = dest.take();
             walker.mark_ink = keep_tree && key;
             let branch = &data[branch_start..branch_start + tree_size];
@@ -2311,7 +2339,10 @@ pub(crate) fn unpack_decoded(
             if i < split {
                 k = code & 3;
                 let start = next.wrapping_add(code >> 2) & 0x3fffff;
-                check(start < g.grid && (start & (area(k) - 1)) == 0, "Invalid leaf")?;
+                check(
+                    start < g.grid && (start & (area(k) - 1)) == 0,
+                    "Invalid leaf",
+                )?;
                 id = 4 * (start + shift(k)) + k;
                 next = start + area(k);
             } else {
@@ -2337,7 +2368,10 @@ pub(crate) fn unpack_decoded(
                 }
             }
             let index = l3[i] as usize;
-            check(index < inputs.shapes[k as usize].len(), "Invalid shape index")?;
+            check(
+                index < inputs.shapes[k as usize].len(),
+                "Invalid shape index",
+            )?;
             let sh = inputs.shapes[k as usize][index];
             p.major = (sh >> 8) as u8;
             p.minor = (sh >> 16) as u8;
@@ -2712,11 +2746,7 @@ pub(crate) fn unpack_decoded(
                 } else {
                     0
                 };
-                top_idx = if row_y[x] == y as u32 {
-                    row_ref[x]
-                } else {
-                    0
-                };
+                top_idx = if row_y[x] == y as u32 { row_ref[x] } else { 0 };
                 prevxy = xy;
             }
             row_y[x] = (y + 1) as u32;
@@ -2906,7 +2936,15 @@ pub(crate) fn unpack_decoded(
         *previous = Some(active_lookup);
     }
 
-    scatter_with_minmax(pose, data, end, data.len(), Some(&mut work.depth), min_b, max_b)
+    scatter_with_minmax(
+        pose,
+        data,
+        end,
+        data.len(),
+        Some(&mut work.depth),
+        min_b,
+        max_b,
+    )
 }
 
 #[cfg(test)]
@@ -3018,6 +3056,9 @@ mod tests {
                 }
             }
         }
-        assert!(pruned_count > 0, "expected gains_bounded to prune losing candidates");
+        assert!(
+            pruned_count > 0,
+            "expected gains_bounded to prune losing candidates"
+        );
     }
 }

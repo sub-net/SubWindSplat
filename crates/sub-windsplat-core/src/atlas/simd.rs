@@ -92,8 +92,11 @@ pub fn predict_left_delta_row_scalar(cur: &[u8], dst: &mut [u8]) {
 pub fn predict_med2d_row_scalar(cur: &[u8], prev: &[u8], dst: &mut [u8]) {
     let w = cur.len().min(prev.len()).min(dst.len());
     for c in 1..w {
-        let p = med_pred_scalar(i32::from(cur[c - 1]), i32::from(prev[c]), i32::from(prev[c - 1]))
-            as u8;
+        let p = med_pred_scalar(
+            i32::from(cur[c - 1]),
+            i32::from(prev[c]),
+            i32::from(prev[c - 1]),
+        ) as u8;
         dst[c] = cur[c].wrapping_sub(p);
     }
 }
@@ -442,7 +445,9 @@ mod x86_impl {
 
     #[cfg(any(feature = "std", target_feature = "sse2"))]
     #[target_feature(enable = "sse2")]
-    pub(super) unsafe fn compute_pos_bounds_raw_sse2(splats: &[Gaussian3D]) -> ([f32; 3], [f32; 3]) {
+    pub(super) unsafe fn compute_pos_bounds_raw_sse2(
+        splats: &[Gaussian3D],
+    ) -> ([f32; 3], [f32; 3]) {
         if splats.is_empty() {
             return ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         }
@@ -464,7 +469,10 @@ mod x86_impl {
         let mut hi_arr = [0.0f32; 4];
         _mm_storeu_ps(lo_arr.as_mut_ptr(), vlo);
         _mm_storeu_ps(hi_arr.as_mut_ptr(), vhi);
-        ([lo_arr[0], lo_arr[1], lo_arr[2]], [hi_arr[0], hi_arr[1], hi_arr[2]])
+        (
+            [lo_arr[0], lo_arr[1], lo_arr[2]],
+            [hi_arr[0], hi_arr[1], hi_arr[2]],
+        )
     }
 }
 

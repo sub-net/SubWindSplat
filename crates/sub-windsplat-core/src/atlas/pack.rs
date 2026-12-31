@@ -24,8 +24,8 @@ use super::wire::{
     ATLAS_HEADER_SIZE, ATLAS_VERSION, FLAG_COMPACT_ROT_8BIT, FLAG_HAS_SH1, FLAG_RANS_PLANES,
     FLAG_ZSTD_PLANES, MAX_ATLAS_DIM, MAX_ATLAS_PIXELS, PLANE_ENTRY_SIZE,
 };
-use crate::wire::MAX_RECORDS;
 use super::{AtlasInfo, AtlasOptions, DecodedAtlas, Gaussian3D};
+use crate::wire::MAX_RECORDS;
 
 /// Minimum pixel count before fanning plane codecs across `rayon` threads.
 #[cfg(feature = "rayon")]
@@ -298,12 +298,12 @@ impl DecodedAtlasPlanes {
                 }
             } else {
                 for i in 0..n {
-                    let px16 = (((u32::from(px_hi[i]) << 8) | u32::from(px_lo[i])) * 65535 + half)
-                        / qmax;
-                    let py16 = (((u32::from(py_hi[i]) << 8) | u32::from(py_lo[i])) * 65535 + half)
-                        / qmax;
-                    let pz16 = (((u32::from(pz_hi[i]) << 8) | u32::from(pz_lo[i])) * 65535 + half)
-                        / qmax;
+                    let px16 =
+                        (((u32::from(px_hi[i]) << 8) | u32::from(px_lo[i])) * 65535 + half) / qmax;
+                    let py16 =
+                        (((u32::from(py_hi[i]) << 8) | u32::from(py_lo[i])) * 65535 + half) / qmax;
+                    let pz16 =
+                        (((u32::from(pz_hi[i]) << 8) | u32::from(pz_lo[i])) * 65535 + half) / qmax;
                     let b0 = u32::from(r0[i]);
                     let b1 = u32::from(r1[i]);
                     let b2 = u32::from(r2[i]);
@@ -680,10 +680,8 @@ fn pack_quat_10bit(q: [f32; 4]) -> (u8, u8, u8, u8) {
     let r0 = (u0 >> 2) as u8;
     let r1 = (u1 >> 2) as u8;
     let r2 = (u2 >> 2) as u8;
-    let r3 = (k as u8)
-        | (((u0 & 3) as u8) << 2)
-        | (((u1 & 3) as u8) << 4)
-        | (((u2 & 3) as u8) << 6);
+    let r3 =
+        (k as u8) | (((u0 & 3) as u8) << 2) | (((u1 & 3) as u8) << 4) | (((u2 & 3) as u8) << 6);
     (r0, r1, r2, r3)
 }
 
@@ -843,7 +841,11 @@ fn choose_predictor_u16_pair(vals: &[u16], w: usize, h: usize) -> AtlasPredictor
     let mut r = start_r;
     while r < h {
         let cur = &vals[r * w..(r + 1) * w];
-        let prev = if r > 0 { &vals[(r - 1) * w..r * w] } else { cur };
+        let prev = if r > 0 {
+            &vals[(r - 1) * w..r * w]
+        } else {
+            cur
+        };
         for c in 1..w {
             let v = cur[c];
             let a = cur[c - 1];
@@ -870,7 +872,8 @@ fn choose_predictor_u16_pair(vals: &[u16], w: usize, h: usize) -> AtlasPredictor
     if total == 0 {
         return AtlasPredictor::Raw;
     }
-    let c_raw = (histogram_entropy_cost(&raw_hi, total) + histogram_entropy_cost(&raw_lo, total)) * 0.985;
+    let c_raw =
+        (histogram_entropy_cost(&raw_hi, total) + histogram_entropy_cost(&raw_lo, total)) * 0.985;
     let c_left = histogram_entropy_cost(&left_hi, total) + histogram_entropy_cost(&left_lo, total);
     let c_med = histogram_entropy_cost(&med_hi, total) + histogram_entropy_cost(&med_lo, total);
 
@@ -1440,7 +1443,10 @@ pub(crate) fn rans_decode_plane(data: &[u8], dst: &mut [u8]) -> Result<()> {
         }
         prev_sym = Some(sym);
         let width = u32::from(u16::from_le_bytes([data[off + 1], data[off + 2]]));
-        check(width > 0 && sum + width <= RANS_TOTAL, "Invalid rANS frequency")?;
+        check(
+            width > 0 && sum + width <= RANS_TOTAL,
+            "Invalid rANS frequency",
+        )?;
         let entry = ((width - 1) << 20) | (sum << 8) | u32::from(sym);
         lut[sum as usize..(sum + width) as usize].fill(entry);
         sum += width;
@@ -1556,14 +1562,22 @@ fn compute_attribute_bounds_indexed(
             if p > pos_max[a] {
                 pos_max[a] = p;
             }
-            let sc = if s.scale[a].is_finite() { s.scale[a] } else { 0.0 };
+            let sc = if s.scale[a].is_finite() {
+                s.scale[a]
+            } else {
+                0.0
+            };
             if sc < scale_min {
                 scale_min = sc;
             }
             if sc > scale_max {
                 scale_max = sc;
             }
-            let dc = if s.sh_dc[a].is_finite() { s.sh_dc[a] } else { 0.0 };
+            let dc = if s.sh_dc[a].is_finite() {
+                s.sh_dc[a]
+            } else {
+                0.0
+            };
             if dc < sh_min {
                 sh_min = dc;
             }
@@ -1593,7 +1607,11 @@ fn compute_attribute_bounds_indexed(
                 }
             }
         }
-        let op = if s.opacity.is_finite() { s.opacity } else { 0.0 };
+        let op = if s.opacity.is_finite() {
+            s.opacity
+        } else {
+            0.0
+        };
         if op < op_min {
             op_min = op;
         }
@@ -1655,7 +1673,10 @@ fn materialize_quantized_jobs(
 ) -> Result<PreparedAtlas> {
     let n = order.map_or(splats.len(), <[usize]>::len);
     check(n > 0, "Cannot pack empty atlas")?;
-    check(n <= MAX_RECORDS as usize, "Atlas splat count exceeds MAX_RECORDS")?;
+    check(
+        n <= MAX_RECORDS as usize,
+        "Atlas splat count exceeds MAX_RECORDS",
+    )?;
     check(
         (12..=16).contains(&opts.pos_bits),
         "Invalid pos_bits (expected 12..=16)",
@@ -1828,19 +1849,52 @@ fn materialize_quantized_jobs(
         lo_id: PlaneId::PosZLo,
         vals: pz,
     });
-    jobs.push(PlaneJob::Byte { id: PlaneId::ScaleX, data: sx });
-    jobs.push(PlaneJob::Byte { id: PlaneId::ScaleY, data: sy });
-    jobs.push(PlaneJob::Byte { id: PlaneId::ScaleZ, data: sz });
-    jobs.push(PlaneJob::Byte { id: PlaneId::Rot0, data: r0 });
-    jobs.push(PlaneJob::Byte { id: PlaneId::Rot1, data: r1 });
-    jobs.push(PlaneJob::Byte { id: PlaneId::Rot2, data: r2 });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::ScaleX,
+        data: sx,
+    });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::ScaleY,
+        data: sy,
+    });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::ScaleZ,
+        data: sz,
+    });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::Rot0,
+        data: r0,
+    });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::Rot1,
+        data: r1,
+    });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::Rot2,
+        data: r2,
+    });
     if !opts.compact_rot {
-        jobs.push(PlaneJob::Byte { id: PlaneId::Rot3, data: r3 });
+        jobs.push(PlaneJob::Byte {
+            id: PlaneId::Rot3,
+            data: r3,
+        });
     }
-    jobs.push(PlaneJob::Byte { id: PlaneId::Opacity, data: op });
-    jobs.push(PlaneJob::Byte { id: PlaneId::ShDcR, data: dc_r });
-    jobs.push(PlaneJob::Byte { id: PlaneId::ShDcG, data: dc_g });
-    jobs.push(PlaneJob::Byte { id: PlaneId::ShDcB, data: dc_b });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::Opacity,
+        data: op,
+    });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::ShDcR,
+        data: dc_r,
+    });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::ShDcG,
+        data: dc_g,
+    });
+    jobs.push(PlaneJob::Byte {
+        id: PlaneId::ShDcB,
+        data: dc_b,
+    });
     if let Some(sh1) = sh1_planes {
         let sh1_ids = [
             PlaneId::Sh1_0,
@@ -2244,9 +2298,12 @@ fn assemble_decoded_planes(
     let (pz_pred, pz_hi_raw) = take(&mut raw_slots, PlaneId::PosZHi)?;
     let (_, pz_lo_raw) = take(&mut raw_slots, PlaneId::PosZLo)?;
 
-    let (pos_x_hi, pos_x_lo) = unpredict_plane_u16_split(px_hi_raw, px_lo_raw, w, h, px_pred, qmax)?;
-    let (pos_y_hi, pos_y_lo) = unpredict_plane_u16_split(py_hi_raw, py_lo_raw, w, h, py_pred, qmax)?;
-    let (pos_z_hi, pos_z_lo) = unpredict_plane_u16_split(pz_hi_raw, pz_lo_raw, w, h, pz_pred, qmax)?;
+    let (pos_x_hi, pos_x_lo) =
+        unpredict_plane_u16_split(px_hi_raw, px_lo_raw, w, h, px_pred, qmax)?;
+    let (pos_y_hi, pos_y_lo) =
+        unpredict_plane_u16_split(py_hi_raw, py_lo_raw, w, h, py_pred, qmax)?;
+    let (pos_z_hi, pos_z_lo) =
+        unpredict_plane_u16_split(pz_hi_raw, pz_lo_raw, w, h, pz_pred, qmax)?;
 
     let take_u8 = |slots: &mut [Option<(AtlasPredictor, Vec<u8>)>; PlaneId::COUNT],
                    id: PlaneId|
@@ -2380,11 +2437,12 @@ fn assemble_decoded_planes_parallel(
         out_slots[id as usize] = Some(buf);
     }
 
-    let take_done = |slots: &mut [Option<Vec<u8>>; PlaneId::COUNT], id: PlaneId| -> Result<Vec<u8>> {
-        slots[id as usize]
-            .take()
-            .ok_or(Error::Invalid("Missing required WSA1 plane"))
-    };
+    let take_done =
+        |slots: &mut [Option<Vec<u8>>; PlaneId::COUNT], id: PlaneId| -> Result<Vec<u8>> {
+            slots[id as usize]
+                .take()
+                .ok_or(Error::Invalid("Missing required WSA1 plane"))
+        };
 
     let scale_x = take_done(&mut out_slots, PlaneId::ScaleX)?;
     let scale_y = take_done(&mut out_slots, PlaneId::ScaleY)?;
@@ -2586,8 +2644,7 @@ impl DecodedRawAtlasPlanes {
         raw_slots[PlaneId::Rot2 as usize] =
             Some((self.gpu_predictors[GPU_PLANE_ROT_2], self.rot_2));
         if let Some(rot3) = self.rot_3 {
-            raw_slots[PlaneId::Rot3 as usize] =
-                Some((self.gpu_predictors[GPU_PLANE_ROT_3], rot3));
+            raw_slots[PlaneId::Rot3 as usize] = Some((self.gpu_predictors[GPU_PLANE_ROT_3], rot3));
         }
         raw_slots[PlaneId::Opacity as usize] =
             Some((self.gpu_predictors[GPU_PLANE_OPACITY], self.opacity));
@@ -2983,8 +3040,8 @@ mod tests {
                 assert_eq!(u8_out, bytes, "u8 mismatch for {pred:?} {w}x{h}");
 
                 let (hi, lo) = predict_plane_u16_split(&vals, w, h, pred);
-                let (uhi, ulo) = unpredict_plane_u16_split(hi.clone(), lo.clone(), w, h, pred, qmax)
-                    .unwrap();
+                let (uhi, ulo) =
+                    unpredict_plane_u16_split(hi.clone(), lo.clone(), w, h, pred, qmax).unwrap();
                 let restored: Vec<u16> = uhi
                     .iter()
                     .zip(&ulo)
