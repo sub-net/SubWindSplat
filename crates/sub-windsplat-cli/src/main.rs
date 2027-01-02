@@ -145,11 +145,10 @@ where
 }
 
 fn save_file(path: &Path, data: &[u8]) -> Result<()> {
-    fresh(path)?;
-    let mut f = File::create(path)?;
-    f.write_all(data)?;
-    f.flush()?;
-    Ok(())
+    output_file(path, |f| {
+        f.write_all(data)?;
+        Ok(())
+    })
 }
 
 fn duration_seconds<D: FrameDecoder>(d: &Decoder<FileSource, D>) -> f64 {
@@ -1259,8 +1258,7 @@ mod atlas_cli {
             ));
         }
 
-        let mut out = Vec::with_capacity(n);
-        match fmt {
+        let out = match fmt {
             PlyFormat::BinaryLittleEndian => {
                 // Skip any elements declared before `element vertex`.
                 let mut payload = &data[pos..];
@@ -1344,6 +1342,7 @@ mod atlas_cli {
                         payload.len()
                     )));
                 }
+                let mut out = Vec::with_capacity(n);
                 let all_f32 = props.iter().all(|(s, _)| matches!(s, PlyScalar::F32));
                 if all_f32 {
                     // Fast path for standard all-f32 binary 3DGS PLY: precompute fixed byte
@@ -1449,10 +1448,12 @@ mod atlas_cli {
                         out.push(g);
                     }
                 }
+                out
             }
             PlyFormat::Ascii => {
                 let body = std::str::from_utf8(&data[pos..])
                     .map_err(|_| err("Invalid UTF-8 in ASCII PLY body"))?;
+                let mut out = Vec::with_capacity(n.min(body.len() / 16));
                 let mut skip_lines: usize = pre_elements
                     .iter()
                     .try_fold(0usize, |acc, e| acc.checked_add(e.count))
@@ -1503,8 +1504,9 @@ mod atlas_cli {
                         out.len()
                     )));
                 }
+                out
             }
-        }
+        };
         Ok(out)
     }
 
@@ -1665,6 +1667,14 @@ mod atlas_cli {
         }
     }
 
+    fn next_opt<'a>(args: &'a [OsString], i: &mut usize, flag: &str) -> Result<&'a str> {
+        *i += 1;
+        if *i >= args.len() {
+            return Err(err(format!("Missing argument for {flag}")));
+        }
+        arg_str(&args[*i])
+    }
+
     pub fn cmd_atlas_pack(args: &[OsString]) -> Result<()> {
         let mut opts = AtlasOptions::default();
         let mut synthetic_count: Option<usize> = None;
@@ -1674,41 +1684,37 @@ mod atlas_cli {
 
         while i < args.len() {
             match args[i].to_str() {
-                Some("--synthetic") if i + 1 < args.len() => {
-                    i += 1;
-                    synthetic_count = Some(parse_u32(arg_str(&args[i])?)? as usize);
+                Some("--synthetic") => {
+                    synthetic_count = Some(parse_u32(next_opt(args, &mut i, "--synthetic")?)? as usize);
                 }
-                Some("--seed") if i + 1 < args.len() => {
-                    i += 1;
-                    seed = parse_u64(arg_str(&args[i])?, "--seed")?;
+                Some("--seed") => {
+                    seed = parse_u64(next_opt(args, &mut i, "--seed")?, "--seed")?;
                 }
-                Some("--grid") if i + 1 < args.len() => {
-                    i += 1;
-                    opts.grid_resolution = parse_u32(arg_str(&args[i])?)?;
+                Some("--grid") => {
+                    opts.grid_resolution = parse_u32(next_opt(args, &mut i, "--grid")?)?;
                 }
-                Some("--retention" | "--keep-ratio") if i + 1 < args.len() => {
-                    i += 1;
-                    opts.retention_ratio = parse_f32(arg_str(&args[i])?, "--retention")?;
+                Some(flag @ ("--retention" | "--keep-ratio")) => {
+                    opts.retention_ratio = parse_f32(next_opt(args, &mut i, flag)?, "--retention")?;
                 }
-                Some("--target") if i + 1 < args.len() => {
-                    i += 1;
-                    opts.target_splats = Some(parse_u32(arg_str(&args[i])?)?);
+                Some("--target") => {
+                    opts.target_splats = Some(parse_u32(next_opt(args, &mut i, "--target")?)?);
                 }
                 Some("--no-prune") => {
                     opts.retention_ratio = 1.0;
                     opts.target_splats = None;
                 }
-                Some("--silhouette-weight") if i + 1 < args.len() => {
-                    i += 1;
-                    opts.silhouette_weight = parse_f32(arg_str(&args[i])?, "--silhouette-weight")?;
+                Some("--silhouette-weight") => {
+                    opts.silhouette_weight = parse_f32(
+                        next_opt(args, &mut i, "--silhouette-weight")?,
+                        "--silhouette-weight",
+                    )?;
                 }
-                Some("--min-boundary") if i + 1 < args.len() => {
-                    i += 1;
-                    opts.min_per_boundary_cell = parse_u32(arg_str(&args[i])?)?;
+                Some("--min-boundary") => {
+                    opts.min_per_boundary_cell =
+                        parse_u32(next_opt(args, &mut i, "--min-boundary")?)?;
                 }
-                Some("--pos-bits") if i + 1 < args.len() => {
-                    i += 1;
-                    let bits = parse_u32(arg_str(&args[i])?)?;
+                Some("--pos-bits") => {
+                    let bits = parse_u32(next_opt(args, &mut i, "--pos-bits")?)?;
                     if !(12..=16).contains(&bits) {
                         return Err(err("--pos-bits must be in 12..=16"));
                     }
@@ -1716,17 +1722,14 @@ mod atlas_cli {
                 }
                 Some("--compact-rot") => opts.compact_rot = true,
                 Some("--sh1") => opts.include_sh1 = true,
-                Some("--predictor") if i + 1 < args.len() => {
-                    i += 1;
-                    opts.predictor = parse_predictor(arg_str(&args[i])?)?;
+                Some("--predictor") => {
+                    opts.predictor = parse_predictor(next_opt(args, &mut i, "--predictor")?)?;
                 }
-                Some("--codec") if i + 1 < args.len() => {
-                    i += 1;
-                    opts.plane_codec = parse_codec(arg_str(&args[i])?)?;
+                Some("--codec") => {
+                    opts.plane_codec = parse_codec(next_opt(args, &mut i, "--codec")?)?;
                 }
-                Some("--level") if i + 1 < args.len() => {
-                    i += 1;
-                    opts.zstd_level = parse_u32(arg_str(&args[i])?)? as i32;
+                Some("--level") => {
+                    opts.zstd_level = parse_u32(next_opt(args, &mut i, "--level")?)? as i32;
                 }
                 Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-pack option: {flag}")));
@@ -1818,14 +1821,11 @@ mod atlas_cli {
         let mut i = 2usize;
         while i < args.len() {
             match args[i].to_str() {
-                Some("--decoder") if i + 1 < args.len() => {
-                    i += 1;
-                    match arg_str(&args[i])? {
-                        "zstd" => use_ruzstd = false,
-                        "ruzstd" => use_ruzstd = true,
-                        other => return Err(err(format!("Unknown decoder: {other}"))),
-                    }
-                }
+                Some("--decoder") => match next_opt(args, &mut i, "--decoder")? {
+                    "zstd" => use_ruzstd = false,
+                    "ruzstd" => use_ruzstd = true,
+                    other => return Err(err(format!("Unknown decoder: {other}"))),
+                },
                 Some("--ascii") => ascii = true,
                 Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-unpack option: {flag}")));
@@ -1952,14 +1952,11 @@ mod atlas_cli {
         let mut i = 2usize;
         while i < args.len() {
             match args[i].to_str() {
-                Some("--decoder") if i + 1 < args.len() => {
-                    i += 1;
-                    match arg_str(&args[i])? {
-                        "zstd" => decoder_choice = Some(false),
-                        "ruzstd" => decoder_choice = Some(true),
-                        other => return Err(err(format!("Unknown decoder: {other}"))),
-                    }
-                }
+                Some("--decoder") => match next_opt(args, &mut i, "--decoder")? {
+                    "zstd" => decoder_choice = Some(false),
+                    "ruzstd" => decoder_choice = Some(true),
+                    other => return Err(err(format!("Unknown decoder: {other}"))),
+                },
                 Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-verify option: {flag}")));
                 }
@@ -2731,46 +2728,40 @@ mod atlas_cli {
 
         while i < args.len() {
             match args[i].to_str() {
-                Some("--layers") if i + 1 < args.len() => {
-                    i += 1;
-                    layer_fractions = parse_layer_fractions(arg_str(&args[i])?)?;
+                Some("--layers") => {
+                    layer_fractions = parse_layer_fractions(next_opt(args, &mut i, "--layers")?)?;
                 }
-                Some("--synthetic") if i + 1 < args.len() => {
-                    i += 1;
-                    synthetic_count = Some(parse_u32(arg_str(&args[i])?)? as usize);
+                Some("--synthetic") => {
+                    synthetic_count = Some(parse_u32(next_opt(args, &mut i, "--synthetic")?)? as usize);
                 }
-                Some("--seed") if i + 1 < args.len() => {
-                    i += 1;
-                    seed = parse_u64(arg_str(&args[i])?, "--seed")?;
+                Some("--seed") => {
+                    seed = parse_u64(next_opt(args, &mut i, "--seed")?, "--seed")?;
                 }
-                Some("--grid") if i + 1 < args.len() => {
-                    i += 1;
-                    base_opts.grid_resolution = parse_u32(arg_str(&args[i])?)?;
+                Some("--grid") => {
+                    base_opts.grid_resolution = parse_u32(next_opt(args, &mut i, "--grid")?)?;
                 }
-                Some("--retention" | "--keep-ratio") if i + 1 < args.len() => {
-                    i += 1;
-                    base_opts.retention_ratio = parse_f32(arg_str(&args[i])?, "--retention")?;
+                Some(flag @ ("--retention" | "--keep-ratio")) => {
+                    base_opts.retention_ratio = parse_f32(next_opt(args, &mut i, flag)?, "--retention")?;
                 }
-                Some("--target") if i + 1 < args.len() => {
-                    i += 1;
-                    base_opts.target_splats = Some(parse_u32(arg_str(&args[i])?)?);
+                Some("--target") => {
+                    base_opts.target_splats = Some(parse_u32(next_opt(args, &mut i, "--target")?)?);
                 }
                 Some("--no-prune") => {
                     base_opts.retention_ratio = 1.0;
                     base_opts.target_splats = None;
                 }
-                Some("--silhouette-weight") if i + 1 < args.len() => {
-                    i += 1;
-                    base_opts.silhouette_weight =
-                        parse_f32(arg_str(&args[i])?, "--silhouette-weight")?;
+                Some("--silhouette-weight") => {
+                    base_opts.silhouette_weight = parse_f32(
+                        next_opt(args, &mut i, "--silhouette-weight")?,
+                        "--silhouette-weight",
+                    )?;
                 }
-                Some("--min-boundary") if i + 1 < args.len() => {
-                    i += 1;
-                    base_opts.min_per_boundary_cell = parse_u32(arg_str(&args[i])?)?;
+                Some("--min-boundary") => {
+                    base_opts.min_per_boundary_cell =
+                        parse_u32(next_opt(args, &mut i, "--min-boundary")?)?;
                 }
-                Some("--pos-bits") if i + 1 < args.len() => {
-                    i += 1;
-                    let bits = parse_u32(arg_str(&args[i])?)?;
+                Some("--pos-bits") => {
+                    let bits = parse_u32(next_opt(args, &mut i, "--pos-bits")?)?;
                     if !(12..=16).contains(&bits) {
                         return Err(err("--pos-bits must be in 12..=16"));
                     }
@@ -2778,17 +2769,14 @@ mod atlas_cli {
                 }
                 Some("--compact-rot") => base_opts.compact_rot = true,
                 Some("--sh1") => base_opts.include_sh1 = true,
-                Some("--predictor") if i + 1 < args.len() => {
-                    i += 1;
-                    base_opts.predictor = parse_predictor(arg_str(&args[i])?)?;
+                Some("--predictor") => {
+                    base_opts.predictor = parse_predictor(next_opt(args, &mut i, "--predictor")?)?;
                 }
-                Some("--codec") if i + 1 < args.len() => {
-                    i += 1;
-                    base_opts.plane_codec = parse_codec(arg_str(&args[i])?)?;
+                Some("--codec") => {
+                    base_opts.plane_codec = parse_codec(next_opt(args, &mut i, "--codec")?)?;
                 }
-                Some("--level") if i + 1 < args.len() => {
-                    i += 1;
-                    base_opts.zstd_level = parse_u32(arg_str(&args[i])?)? as i32;
+                Some("--level") => {
+                    base_opts.zstd_level = parse_u32(next_opt(args, &mut i, "--level")?)? as i32;
                 }
                 Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-pack-lod option: {flag}")));
@@ -2888,17 +2876,13 @@ mod atlas_cli {
 
         while i < args.len() {
             match args[i].to_str() {
-                Some("--decoder") if i + 1 < args.len() => {
-                    i += 1;
-                    match arg_str(&args[i])? {
-                        "zstd" => use_ruzstd = false,
-                        "ruzstd" => use_ruzstd = true,
-                        other => return Err(err(format!("Unknown decoder: {other}"))),
-                    }
-                }
-                Some("--max-layer") if i + 1 < args.len() => {
-                    i += 1;
-                    max_layer = Some(parse_u32(arg_str(&args[i])?)? as usize);
+                Some("--decoder") => match next_opt(args, &mut i, "--decoder")? {
+                    "zstd" => use_ruzstd = false,
+                    "ruzstd" => use_ruzstd = true,
+                    other => return Err(err(format!("Unknown decoder: {other}"))),
+                },
+                Some("--max-layer") => {
+                    max_layer = Some(parse_u32(next_opt(args, &mut i, "--max-layer")?)? as usize);
                 }
                 Some("--ascii") => ascii = true,
                 Some(flag) if flag.starts_with("--") => {
@@ -2999,14 +2983,11 @@ mod atlas_cli {
 
         while i < args.len() {
             match args[i].to_str() {
-                Some("--decoder") if i + 1 < args.len() => {
-                    i += 1;
-                    match arg_str(&args[i])? {
-                        "zstd" => decoder_choice = Some(false),
-                        "ruzstd" => decoder_choice = Some(true),
-                        other => return Err(err(format!("Unknown decoder: {other}"))),
-                    }
-                }
+                Some("--decoder") => match next_opt(args, &mut i, "--decoder")? {
+                    "zstd" => decoder_choice = Some(false),
+                    "ruzstd" => decoder_choice = Some(true),
+                    other => return Err(err(format!("Unknown decoder: {other}"))),
+                },
                 Some(flag) if flag.starts_with("--") => {
                     return Err(err(format!("Unknown atlas-verify-lod option: {flag}")));
                 }

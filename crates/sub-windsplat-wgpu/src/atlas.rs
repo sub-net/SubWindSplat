@@ -1293,6 +1293,11 @@ impl AtlasReconstructor {
         let prev_render_count = self.render_count;
         let preserved_old_render =
             if (total_needed as usize) > self.output_cap_splats && dst_offset > 0 {
+                if dst_offset > prev_render_count {
+                    return Err(WgpuError::InvalidInput(
+                        "dst_offset exceeds previously written render count",
+                    ));
+                }
                 Some(self.render_buf.clone())
             } else {
                 None
