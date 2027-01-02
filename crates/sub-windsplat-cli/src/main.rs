@@ -11,7 +11,7 @@ use sub_windsplat_core::{
 };
 
 const HELP: &str = "\
-SubWindSplat 0.10.0  |  lossless animated splats (WSP2-WSP6) & AtlasLC 3DGS atlases (WSA1)
+SubWindSplat 0.10.1  |  lossless animated splats (WSP2-WSP6) & AtlasLC 3DGS atlases (WSA1)
 sub-windsplat pack OUT.wsp [options] FRAME...
 sub-windsplat pack OUT.wsp [options] --timeline SHOT.tsv
 sub-windsplat track IN.wsp OUT.wsp [--cut TICK ...] [--level N] [--tight] [--parallel]

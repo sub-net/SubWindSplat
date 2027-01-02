@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "sub-windsplat-cli"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "sub-windsplat-core",
  "zstd-safe",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "sub-windsplat-core"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "crc32fast",
  "rayon",
@@ -857,14 +857,14 @@ dependencies = [
 
 [[package]]
 name = "sub-windsplat-ffi"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "sub-windsplat-core",
 ]
 
 [[package]]
 name = "sub-windsplat-wasm"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "sub-windsplat-core",
  "wasm-bindgen",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "sub-windsplat-wgpu"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "bytemuck",
  "naga",
